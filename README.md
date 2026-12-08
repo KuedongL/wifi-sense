@@ -11,6 +11,27 @@ Wi-Fi Quality Forecasting, Early Warning, and AI-Driven Operations Decisions Usi
 |---|---|---|
 | `src/analysis/` | 分析管線 `pipeline.py`、合成資料 `synthetic.py`（老師參考實作） | 林柏璋 |
 | `src/dt-api/` | 數位分身 API：重播伺服器、混沌層、checker、37 項測試（老師參考實作） | 林正洋、林柏岳 |
+| `web/` | 專題網頁與 API 測試台；`serve.py` 把網頁和 API 放在同一台伺服器 | 林柏岳 |
+
+## 在本機啟動網頁與 API
+
+需要 Python 3.10 以上。在專案根目錄執行：
+
+```bash
+pip install -r src/dt-api/requirements.txt
+python web/serve.py
+```
+
+打開 http://127.0.0.1:8000/ 是網頁與 API 測試台，http://127.0.0.1:8000/docs 是 API 說明頁。
+第一次啟動會自動產生合成資料。要注入故障：`python web/serve.py --seed 1 --task D4 --rep 0 --fault-rate 0.5`。
+要讓同一個網路的其他電腦連進來，加 `--host 0.0.0.0`。
+
+跑老師的 37 項測試：
+
+```bash
+cd src/dt-api
+python -m pytest -q
+```
 
 ## 規則
 

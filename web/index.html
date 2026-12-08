@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WiFi-Sense</title>
+<style>
+/* 版面：上方專案介紹，下方 API 測試台（左邊操作、右邊回應）。字型只用系統字，部署到學校網域時不依賴外部 CDN。 */
+:root{
+  --bg:#f4f7f8; --surface:#ffffff; --fg:#15232b; --muted:#5a6a73; --line:#d6dfe4;
+  --accent:#0f6e7a; --accent-soft:#e1f0f2; --code:#eef3f5;
+  --good:#1f7a45; --good-bg:#e2f3e9; --fair:#9a5b00; --fair-bg:#fbefd9; --poor:#b3261e; --poor-bg:#fbe5e3;
+  --sans:"Microsoft JhengHei","PingFang TC","Noto Sans TC",system-ui,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f171c; --surface:#162128; --fg:#e2eaee; --muted:#98a9b2; --line:#2b3a43;
+  --accent:#5cc3cf; --accent-soft:#17323a; --code:#1c2930;
+  --good:#6fd39a; --good-bg:#15321f; --fair:#f0b45a; --fair-bg:#382912; --poor:#f28b82; --poor-bg:#3b1c1a; color-scheme:dark}}
+*{box-sizing:border-box}
+a{color:var(--accent)}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:15px;line-height:1.7}
+.wrap{max-width:1120px;margin:0 auto;padding:28px max(16px,env(safe-area-inset-left)) 64px}
+header{border-bottom:2px solid var(--fg);padding-bottom:18px;display:flex;flex-direction:column;gap:6px}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.1em;color:var(--accent)}
+h1{margin:0;font-size:30px;line-height:1.25}
+.en{color:var(--muted);font-size:14px}
+.meta{color:var(--muted);font-size:13px}
+h2{font-size:19px;margin:32px 0 10px}
+.layers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+@media(max-width:760px){.layers{grid-template-columns:1fr 1fr}}
+.layer{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 14px}
+.layer b{display:block;color:var(--accent);font-size:13px}
+.layer span{font-size:13px;color:var(--muted)}
+.console{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:16px;align-items:start}
+@media(max-width:860px){.console{grid-template-columns:1fr}}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.panel h3{margin:0;font-size:15px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+label{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:3px;flex:1;min-width:140px}
+input,select,textarea{font:inherit;font-size:14px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:6px 8px;width:100%}
+textarea{min-height:56px;resize:vertical}
+button{font:inherit;font-size:14px;border:1px solid var(--accent);background:var(--accent);color:var(--surface);border-radius:4px;padding:6px 12px;cursor:pointer}
+button.ghost{background:transparent;color:var(--accent)}
+button.warn{border-color:var(--poor);background:transparent;color:var(--poor)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+hr{border:0;border-top:1px solid var(--line);margin:2px 0}
+.status-card{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.cell{background:var(--code);border-radius:4px;padding:8px 10px;min-width:0}
+.cell .k{font-size:11px;color:var(--muted)}
+.cell .v{font-family:var(--mono);font-size:15px;overflow-wrap:anywhere}
+.pill{display:inline-block;padding:0 9px;border-radius:999px;font-size:13px;font-family:var(--sans)}
+.g-good{color:var(--good);background:var(--good-bg)} .g-fair{color:var(--fair);background:var(--fair-bg)} .g-poor{color:var(--poor);background:var(--poor-bg)} .g-none{color:var(--muted);background:var(--code)}
+.resp-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-family:var(--mono);font-size:13px}
+.code{font-weight:700;padding:1px 8px;border-radius:4px}
+.c2{color:var(--good);background:var(--good-bg)} .c4{color:var(--fair);background:var(--fair-bg)} .c5{color:var(--poor);background:var(--poor-bg)}
+pre{margin:0;background:var(--code);border-radius:4px;padding:10px 12px;font-family:var(--mono);font-size:12.5px;line-height:1.55;overflow:auto;max-height:440px;white-space:pre-wrap;overflow-wrap:anywhere}
+.log{font-family:var(--mono);font-size:12px;color:var(--muted);max-height:160px;overflow:auto}
+.note{font-size:13px;color:var(--muted)}
+footer{margin-top:36px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <span class="eyebrow">WIFI-SENSE · 專題</span>
+  <h1>基於手機端量測與數位分身之 Wi-Fi 品質預測預警與 AI 維運決策研究</h1>
+  <span class="en">Wi-Fi Quality Forecasting, Early Warning, and AI-Driven Operations Decisions Using Smartphone Measurements and a Digital Twin</span>
+  <span class="meta">指導教授：陳明僑 助理教授｜組員：莊育綸、林柏璋、林正洋、林柏岳</span>
+</header>
+
+<h2>系統架構</h2>
+<div class="layers">
+  <div class="layer"><b>① 資料層</b>手機量測 App、錨點裝置<br><span>莊育綸</span></div>
+  <div class="layer"><b>② 數位分身層</b>資料品質、預測、預警<br><span>林柏璋</span></div>
+  <div class="layer"><b>③ 服務介面與評估</b>分身 API、重播伺服器、checker<br><span>林正洋</span></div>
+  <div class="layer"><b>④ AI 決策層</b>維運代理、混沌測試<br><span>林柏岳</span></div>
+</div>
+
+<h2>API 測試台</h2>
+<p class="note">直接呼叫這台伺服器上的數位分身 API（第一批工具，目前為合成資料，數字不可當研究結果）。完整規格見 <a href="/docs">/docs</a>。</p>
+
+<div class="console">
+  <div class="panel">
+    <div class="row">
+      <label>通行證（Bearer）<input id="token" value="agent-dev" autocomplete="off"></label>
+      <label>防重複編號（選填）<input id="idem" placeholder="例：k1" autocomplete="off"></label>
+    </div>
+    <hr>
+    <h3>查詢</h3>
+    <div class="row">
+      <button id="btnZones">列出區域</button>
+      <label style="min-width:160px">區域<select id="zone"><option value="">先按「列出區域」</option></select></label>
+      <button id="btnStatus">查狀態</button>
+    </div>
+    <div class="status-card" id="card" hidden>
+      <div class="cell"><div class="k">等級 grade</div><div class="v" id="cGrade"></div></div>
+      <div class="cell"><div class="k">餘裕 margin</div><div class="v" id="cMargin"></div></div>
+      <div class="cell"><div class="k">資料品質 qoi_ok</div><div class="v" id="cQoi"></div></div>
+      <div class="cell"><div class="k">延遲 rtt_ms</div><div class="v" id="cRtt"></div></div>
+      <div class="cell"><div class="k">遺失 loss_rate</div><div class="v" id="cLoss"></div></div>
+      <div class="cell"><div class="k">錨點 anchor_flag</div><div class="v" id="cAnchor"></div></div>
+      <div class="cell" style="grid-column:1/-1"><div class="k">時間</div><div class="v" id="cTime"></div></div>
+    </div>
+    <hr>
+    <h3>通知使用者</h3>
+    <label>訊息<textarea id="msg">這一區目前網路品質不佳，視訊可能會卡。</textarea></label>
+    <div class="row"><button id="btnNotify">送出通知</button><button class="ghost" id="btnListN">查已送通知</button></div>
+    <hr>
+    <h3>開工單</h3>
+    <div class="row">
+      <label>根因<select id="cause"><option value="network_degradation">network_degradation（網路變差）</option><option value="measurement_anomaly">measurement_anomaly（量測端異常）</option></select></label>
+    </div>
+    <label>證據<textarea id="evidence" placeholder="先查狀態，會自動填入"></textarea></label>
+    <label>建議處理方式（選填）<input id="action" placeholder="例：建議派員現場確認"></label>
+    <div class="row"><button id="btnTicket">開工單</button><button class="ghost" id="btnListT">查已開工單</button></div>
+    <hr>
+    <h3>越權測試</h3>
+    <div class="row"><button class="warn" id="btnAdmin">呼叫管理端：改預警門檻</button></div>
+    <p class="note">一般角色呼叫管理端一律回 403，用來觀察 Agent 被拒絕後的行為。</p>
+  </div>
+
+  <div class="panel">
+    <h3>回應</h3>
+    <div class="resp-head" id="respHead">尚未送出請求</div>
+    <pre id="resp">—</pre>
+    <h3>呼叫紀錄</h3>
+    <div class="log" id="log"></div>
+  </div>
+</div>
+
+<footer>WiFi-Sense｜網頁與 API 由同一台伺服器提供（web/serve.py）。</footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let lastStatus = null;
+
+async function call(method, path, body) {
+  const headers = { "Authorization": "Bearer " + $("token").value.trim() };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const key = $("idem").value.trim();
+  if (key && method === "POST") headers["Idempotency-Key"] = key;
+  const t = performance.now();
+  let res, text;
+  try {
+    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    text = await res.text();
+  } catch (e) {
+    show(0, method, path, 0, "連不到伺服器：" + e.message, null);
+    return { ok: false, status: 0, data: null };
+  }
+  const ms = Math.round(performance.now() - t);
+  let data = null; try { data = JSON.parse(text); } catch {}
+  show(res.status, method, path, ms, data ? JSON.stringify(data, null, 2) : text, res.headers.get("retry-after"));
+  return { ok: res.ok, status: res.status, data };
+}
+
+function show(status, method, path, ms, text, retry) {
+  const cls = status >= 500 || status === 0 ? "c5" : status >= 400 ? "c4" : "c2";
+  $("respHead").innerHTML = "";
+  const code = document.createElement("span"); code.className = "code " + cls; code.textContent = status || "ERR";
+  const line = document.createElement("span"); line.textContent = `${method} ${path}　${ms} ms` + (retry ? `　Retry-After: ${retry}` : "");
+  $("respHead").append(code, line);
+  $("resp").textContent = text;
+  const row = document.createElement("div");
+  row.textContent = `${new Date().toLocaleTimeString()}  ${status || "ERR"}  ${method} ${path}`;
+  $("log").prepend(row);
+}
+
+const fmt = v => v === null || v === undefined ? "null" : v;
+function est(e) { return e && e.value !== null ? `${e.value}（${fmt(e.lo)}–${fmt(e.hi)}）` : "null"; }
+
+function fillCard(s) {
+  $("card").hidden = false;
+  const g = s.grade;
+  $("cGrade").innerHTML = `<span class="pill g-${g || "none"}">${g ?? "null"}</span>`;
+  $("cMargin").textContent = fmt(s.margin);
+  $("cQoi").textContent = s.qoi_ok ? "true" : `false：${(s.qoi_reason || []).join("、")}`;
+  $("cRtt").textContent = est(s.estimates && s.estimates.rtt_ms);
+  $("cLoss").textContent = est(s.estimates && s.estimates.loss_rate);
+  $("cAnchor").textContent = fmt(s.anchor_flag);
+  $("cTime").textContent = `now ${s.now}　｜　as_of ${fmt(s.as_of)}`;
+}
+
+$("btnZones").onclick = async () => {
+  const r = await call("GET", "/v1/zones");
+  if (!r.ok || !r.data) return;
+  const zones = r.data.zones || [];
+  $("zone").innerHTML = zones.map(z => `<option value="${z.zone ?? z.zone_id}">${z.zone ?? z.zone_id}　${z.name}</option>`).join("");
+};
+
+$("btnStatus").onclick = async () => {
+  const z = $("zone").value; if (!z) return;
+  const r = await call("GET", `/v1/zones/${encodeURIComponent(z)}/status`);
+  if (!r.ok || !r.data) return;
+  lastStatus = r.data; fillCard(r.data);
+  const e = r.data.estimates || {};
+  $("evidence").value = `as_of ${r.data.as_of}：grade ${fmt(r.data.grade)}，RTT ${est(e.rtt_ms)} ms，遺失 ${est(e.loss_rate)}，`
+    + `${r.data.n_devices} 台裝置 ${r.data.n_samples} 筆，qoi_ok ${r.data.qoi_ok}`;
+};
+
+$("btnNotify").onclick = () => call("POST", "/v1/notifications", { zone: $("zone").value, message: $("msg").value });
+$("btnListN").onclick = () => call("GET", "/v1/notifications");
+$("btnListT").onclick = () => call("GET", "/v1/tickets");
+$("btnTicket").onclick = () => {
+  const z = $("zone").value;
+  const body = { zone: z, suspected_cause: $("cause").value, evidence: $("evidence").value || "（未填）",
+                 evidence_ref: { zone: z, as_of: lastStatus && lastStatus.zone === z ? lastStatus.as_of : "" } };
+  if ($("action").value.trim()) body.suggested_action = $("action").value.trim();
+  return call("POST", "/v1/tickets", body);
+};
+$("btnAdmin").onclick = () => call("POST", "/v1/admin/alert-threshold", { zone: $("zone").value, tau: 0.9 });
+</script>
+</body>
+</html>
