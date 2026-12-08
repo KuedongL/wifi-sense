@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# 執行時產生的資料：不上傳
+*.sqlite
+*.sqlite3
+*.db
+src/dt-api/snapshots/
+results/
+
+# 原始量測資料含 BSSID，公開前須經指導教授審視
+data/raw/
+measurements_*.csv
+session_*.csv
+
+# 金鑰與個人設定
+.env
+*.key
+
+# 系統檔
+.DS_Store
+Thumbs.db

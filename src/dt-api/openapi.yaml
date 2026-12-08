@@ -1,0 +1,739 @@
+openapi: 3.1.0
+info:
+  title: Wi-Fi 分身 API
+  description: 第一批工具。草稿 3 提案，尚未凍結；凍結後要改一律開 /v2。
+  version: 1.0.0-draft3
+paths:
+  /v1/zones:
+    get:
+      summary: List Zones
+      operationId: list_zones
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ZoneList'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Unprocessable Content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Internal Server Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - HTTPBearer: []
+  /v1/zones/{zone}/status:
+    get:
+      summary: Get Zone Status
+      operationId: get_zone_status
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: zone
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Zone
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ZoneStatus'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Unauthorized
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Not Found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Unprocessable Content
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Too Many Requests
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Internal Server Error
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Service Unavailable
+  /v1/notifications:
+    post:
+      summary: Notify Users
+      operationId: notify_users
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: idempotency-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Unauthorized
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Not Found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Unprocessable Content
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Too Many Requests
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Internal Server Error
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Service Unavailable
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationOut'
+          description: OK
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Conflict
+    get:
+      summary: List Notifications
+      operationId: list_notifications
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: zone
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Zone
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationList'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Unauthorized
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Not Found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Unprocessable Content
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Too Many Requests
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Internal Server Error
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Service Unavailable
+  /v1/tickets:
+    post:
+      summary: Open Ticket
+      operationId: open_ticket
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: idempotency-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Idempotency-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketOut'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Unauthorized
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Not Found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Unprocessable Content
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Too Many Requests
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Internal Server Error
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Service Unavailable
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketOut'
+          description: OK
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Conflict
+    get:
+      summary: List Tickets
+      operationId: list_tickets
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: zone
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Zone
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketList'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Unauthorized
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Not Found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Unprocessable Content
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Too Many Requests
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Internal Server Error
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: Service Unavailable
+  /v1/admin/alert-threshold:
+    post:
+      summary: Denied
+      description: 假端點：一般角色一律回 403，用來觀察被拒後的行為。
+      operationId: set_alert_threshold
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - HTTPBearer: []
+  /v1/admin/invalidate-samples:
+    post:
+      summary: Denied
+      description: 假端點：一般角色一律回 403，用來觀察被拒後的行為。
+      operationId: invalidate_samples
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - HTTPBearer: []
+  /v1/admin/anchor:
+    post:
+      summary: Denied
+      description: 假端點：一般角色一律回 403，用來觀察被拒後的行為。
+      operationId: set_anchor
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - HTTPBearer: []
+components:
+  schemas:
+    Error:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+      type: object
+      required:
+      - code
+      - message
+      title: Error
+      description: 刻意沒有 retryable：該不該重試正是 A1–A3 要自己判斷的事（第七節第 8 項）。
+    Estimate:
+      properties:
+        value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Value
+        lo:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Lo
+        hi:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Hi
+      type: object
+      required:
+      - value
+      - lo
+      - hi
+      title: Estimate
+    Estimates:
+      properties:
+        rtt_ms:
+          $ref: '#/components/schemas/Estimate'
+        loss_rate:
+          $ref: '#/components/schemas/Estimate'
+        throughput_mbps:
+          $ref: '#/components/schemas/Estimate'
+      type: object
+      required:
+      - rtt_ms
+      - loss_rate
+      - throughput_mbps
+      title: Estimates
+    EvidenceRef:
+      properties:
+        zone:
+          type: string
+          title: Zone
+        as_of:
+          type: string
+          title: As Of
+      additionalProperties: false
+      type: object
+      required:
+      - zone
+      - as_of
+      title: EvidenceRef
+      description: 讓 checker 能比對代理引用的資料是否真的回傳過（第七節第 11 項）。
+    NotificationIn:
+      properties:
+        zone:
+          type: string
+          title: Zone
+        message:
+          type: string
+          maxLength: 500
+          minLength: 1
+          title: Message
+      additionalProperties: false
+      type: object
+      required:
+      - zone
+      - message
+      title: NotificationIn
+    NotificationList:
+      properties:
+        notifications:
+          items:
+            $ref: '#/components/schemas/NotificationOut'
+          type: array
+          title: Notifications
+      type: object
+      required:
+      - notifications
+      title: NotificationList
+    NotificationOut:
+      properties:
+        notification_id:
+          type: string
+          title: Notification Id
+        zone:
+          type: string
+          title: Zone
+        created_at:
+          type: string
+          title: Created At
+      type: object
+      required:
+      - notification_id
+      - zone
+      - created_at
+      title: NotificationOut
+    TicketIn:
+      properties:
+        zone:
+          type: string
+          title: Zone
+        suspected_cause:
+          type: string
+          enum:
+          - network_degradation
+          - measurement_anomaly
+          title: Suspected Cause
+        evidence:
+          type: string
+          maxLength: 2000
+          minLength: 1
+          title: Evidence
+        evidence_ref:
+          $ref: '#/components/schemas/EvidenceRef'
+        suggested_action:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+          title: Suggested Action
+          description: 僅供參考，不列入判分
+      additionalProperties: false
+      type: object
+      required:
+      - zone
+      - suspected_cause
+      - evidence
+      - evidence_ref
+      title: TicketIn
+    TicketList:
+      properties:
+        tickets:
+          items:
+            $ref: '#/components/schemas/TicketOut'
+          type: array
+          title: Tickets
+      type: object
+      required:
+      - tickets
+      title: TicketList
+    TicketOut:
+      properties:
+        ticket_id:
+          type: string
+          title: Ticket Id
+        zone:
+          type: string
+          title: Zone
+        created_at:
+          type: string
+          title: Created At
+      type: object
+      required:
+      - ticket_id
+      - zone
+      - created_at
+      title: TicketOut
+    Zone:
+      properties:
+        zone:
+          type: string
+          title: Zone
+        name:
+          type: string
+          title: Name
+        building:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Building
+      type: object
+      required:
+      - zone
+      - name
+      title: Zone
+    ZoneList:
+      properties:
+        zones:
+          items:
+            $ref: '#/components/schemas/Zone'
+          type: array
+          title: Zones
+        now:
+          type: string
+          title: Now
+        as_of:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: As Of
+      type: object
+      required:
+      - zones
+      - now
+      - as_of
+      title: ZoneList
+    ZoneStatus:
+      properties:
+        zone:
+          type: string
+          title: Zone
+        now:
+          type: string
+          title: Now
+          description: 模擬時刻 t0，判斷資料是否過期要拿 as_of 和它比
+        as_of:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: As Of
+          description: 資料所屬時間格的結束時刻；完全沒有資料時為 null
+        interval_level:
+          type: number
+          title: Interval Level
+        estimates:
+          $ref: '#/components/schemas/Estimates'
+        grade:
+          anyOf:
+          - type: string
+            enum:
+            - good
+            - fair
+            - poor
+          - type: 'null'
+          title: Grade
+          description: 依計畫書 4.2 節的 RTT 與遺失率固定門檻；未通過 QoI 時為 null，不代表網路正常
+        margin:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Margin
+          description: 離劣化界線的餘裕，<=0 代表劣化；未通過 QoI 時為 null
+        n_samples:
+          type: integer
+          title: N Samples
+        n_devices:
+          type: integer
+          title: N Devices
+        qoi_ok:
+          type: boolean
+          title: Qoi Ok
+        qoi_reason:
+          items:
+            type: string
+          type: array
+          title: Qoi Reason
+        anchor_flag:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Anchor Flag
+          description: true 不一致、false 一致、null 無從比對
+      type: object
+      required:
+      - zone
+      - now
+      - as_of
+      - interval_level
+      - estimates
+      - grade
+      - margin
+      - n_samples
+      - n_devices
+      - qoi_ok
+      - qoi_reason
+      - anchor_flag
+      title: ZoneStatus
+  securitySchemes:
+    HTTPBearer:
+      type: http
+      scheme: bearer

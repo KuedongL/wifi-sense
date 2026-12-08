@@ -1,0 +1,9 @@
+fastapi==0.162.0
+uvicorn==0.54.0
+numpy==2.5.4
+pandas==3.1.1
+pyyaml
+# 測試用
+pytest
+httpx==0.28.1
+openapi-spec-validator
