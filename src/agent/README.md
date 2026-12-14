@@ -12,6 +12,7 @@
 | `tasks/d1.json` | D1 任務定義：查詢某區等級，只讀 |
 | `tasks/d4.json` | D4 任務定義：判斷狀況並通知、開工單 |
 | `test_rule_baseline.py` | 以 dt-api 參考伺服器＋checker 驗收對照組 |
+| `test_cli_json_index.py` | `--json` 一致性（草稿）：6 個支援 `--json` 的 CLI 的 `--help` 都列出 `--json` 並標 opt-in 和草稿；README 索引表對應列有提到 `--json`；`--json` 一覽表的 schema 與程式常數相同；沒支援 `--json` 的 CLI 的 `--help` 不出現 `--json` |
 | `test_cli_help.py` | CLI 一致性檢查：9 個 CLI 模組（含 `run_experiment` 的 3 個子指令）的 `--help`／`-h` 結束代碼 0、有 usage、stderr 為空；前後比對暫存目錄與 `src/`、`runs/`，確認沒有產生或改動檔案 |
 | `test_rule_baseline_json.py` | A0 CLI `--json` 驗收：離線 6 種狀況的摘要與 `decide()` 一致；預設 `--format json`／`md` 不變；`--json --format md` 回 4；`--out` 寫同一份摘要、不覆寫、在請求前檢查；壞 status（4 種）與壞任務檔回 3 並附錯誤 JSON、不留檔；用法錯誤（含縮寫）回 4 並附 JSON；真的啟動伺服器跑 D1／D4（沒有 Idempotency-Key）；連不上回 5；不附可否重試欄位；以腳本執行 |
 | `test_rule_baseline_cli.py` | A0 獨立 CLI 驗收：離線結果與 `decide()` 相同、壞 status／任務檔回 3、`--out` 不覆寫且在送出請求前就檢查、真的啟動伺服器跑 D1／D4（稽核紀錄沒有 Idempotency-Key、沒碰 admin、每個寫入只打一次）、連不上回 5、用法錯誤回 4 |
@@ -75,6 +76,17 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `result_audit.py` | 結果完整性稽核（只讀） | `--out`（目錄模式），或 `--manifest` 加 `--results`（檔案模式） | stdout 文字摘要；`--json` 不給路徑時改印摘要 JSON；可加 `--report`、`--json <路徑>`（不覆寫） | 0 完整、2 不完整、3 檔案錯誤、4 用法 |
 | `result_stats.py` | 依 (代理, 任務) 算成功率、Wilson 區間 | summary.json 或其所在目錄 | stdout md；`--json` 改輸出 JSON；可加 `--out`（不覆寫） | 0 成功、3 檔案／欄位錯誤、4 用法 |
 | `result_breakdown.py` | 分層、失敗原因、配對；可選 Holm 校正 | `--inputs`（summary）或 `--results`（results.jsonl，可加 `--summary`） | stdout 或 `--out` md；`--json` 改輸出 JSON（可和 `--holm`、`--csv` 併用）；可加 `--csv`（都不覆寫） | 0 成功、3 檔案錯誤、4 用法 |
+
+**`--json` 一覽（opt-in，草稿，待組員確認）**：下列 6 個 CLI 支援 `--json`。不加 `--json` 時，預設輸出和結束代碼都不變。JSON 開頭都有 `schema`、`draft`、`warning` 這幾欄，`warning` 是草稿警語，寫明合成數字不可當研究結果。`test_cli_json_index.py` 會檢查以下三件事：每個模組的 `--help` 有列出 `--json` 並標 opt-in 和草稿；上面索引表該列有提到 `--json`；這張表的 schema 名稱與程式裡的常數相同。
+
+| 模組 | `--json` 的 schema | 備註 |
+|---|---|---|
+| `result_audit.py` | `result_audit.summary/1` | `--json` 不給路徑時印到 stdout；給路徑時寫完整結果檔（舊行為） |
+| `result_stats.py` | `result_stats.summary/1` | 搭配 `--out` 時寫檔、stdout 不印 |
+| `result_breakdown.py` | `result_breakdown.summary/1` | 搭配 `--out` 時寫檔；可和 `--holm`、`--csv` 併用 |
+| `experiment_design.py` | `experiment_design.summary/1` | 只印 stdout，不寫檔 |
+| `experiment_preflight.py` | `experiment_preflight.summary/1` | manifest 照常寫入；失敗時 stdout 也有 JSON |
+| `rule_baseline.py` | `rule_baseline.summary/1` | `--out` 是印出並寫同一份；不可和 `--format md` 併用；不附可否重試欄位 |
 
 結束代碼目前**並不一致**：較新的 CLI 都用「3 檔案錯誤、4 用法錯誤」；`run_experiment`、`smoke_matrix`、`experiment_preflight` 則沿用 argparse 的預設（用法錯誤回 2，其他錯誤回 1 或 2）。這次只記錄現況，沒有改，見待確認第 25 點。
 
