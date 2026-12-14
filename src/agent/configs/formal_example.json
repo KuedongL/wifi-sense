@@ -1,0 +1,22 @@
+{
+ "_comment": [
+  "formal_pipeline --config 範例（草稿，待組員與老師確認）。",
+  "正式參數（seed、reps、故障率、區域）尚未決定，下列數值只是範例；合成資料跑出的任何數字都不可當研究結果。",
+  "欄位只對應既有 CLI 參數（--fault-rate 寫成 fault_rate）；CLI 明確給的參數優先於本檔；--dry-run 請在命令列給。"
+ ],
+ "out": "runs/formal_example",
+ "snapshot": "snapshots/synthetic_v1",
+ "seeds": [0, 1],
+ "reps": 3,
+ "fault_rate": 0.3,
+ "agents": ["rule_baseline"],
+ "tasks": ["D1", "D4"],
+ "faults": ["5xx", "500_after_write", "429", "schema_drift", "stale", "null_value"],
+ "zones": null,
+ "resume": false,
+ "no_breakdown": false,
+ "target_half_width": null,
+ "assumed_rate": 0.5,
+ "breakdown_csv": false,
+ "holm": false
+}

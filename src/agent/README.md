@@ -35,6 +35,8 @@
 | `test_seed_breakdown.py` | 逐 seed 對照驗收：多 seed 分列、unknown、空資料、Wilson 重用、Markdown 與報告嵌入、預設合併口徑未改 |
 | `test_infra_sensitivity.py` | infra_error 敏感度對照驗收：兩種分母、Wilson 重用、預設口徑未改、舊紀錄安全處理、Markdown 與報告嵌入 |
 | `test_report_breakdown.py` | 報告整合與時長驗收：report.md 預設附分層／失敗原因／配對不適用／時長、`--no-breakdown`、舊 results 歸 not_recorded、mean/median/p95 算法、缺值壞值略過 |
+| `test_pipeline_config.py` | 流水線 `--config` 驗收：欄位與既有參數一致、範例檔有效且標草稿、不給 `--config` 時不變、等價設定檔與 CLI 讓流水線收到相同參數、CLI 優先、dry-run 印來源且不產檔、未知欄位／型別錯誤／壞 JSON／缺檔回 4 且無副作用 |
+| `configs/formal_example.json` | `formal_pipeline --config` 範例設定檔（**草稿**；數值只是範例，合成數字不可當研究結果） |
 | `test_pipeline_holm.py` | 流水線 Holm 驗收：預設報告不變、dry-run 顯示、單一代理標不適用、兩代理時與 `result_breakdown --holm` 輸出相同、與 `--no-breakdown` 衝突、失敗停在報告（40） |
 | `test_pipeline_csv.py` | 流水線 CSV 驗收：預設不產、`--breakdown-csv` 產出且內容同 `result_breakdown.to_csv`、每列含合成數字警語、dry-run 顯示、CSV 失敗停步回 41、續跑不覆寫 |
 | `test_design_check.py` | 設計檢查驗收：達標、未達標只警告不阻擋（結束代碼仍 0）、未啟用時輸出與指紋不變、dry-run 顯示、參數不合理在預檢擋下、報告附假設與警語 |
@@ -61,7 +63,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `smoke_matrix.py` | 冒煙矩陣：A0 × D1/D4 × 4 組 FaultPlan | `--out`（預設 `runs/smoke/`）、`--snapshot`、`--zones`、`--reps` | summary 和 md 報告 | 0 成功；未攔截的例外回 1；argparse 用法錯誤回 2 |
 | `experiment_preflight.py` | 正式實驗前的檢查，產生 manifest | `--out`、`--seeds`、`--reps`、`--fault-rate` 等 | `manifest.json`（拒絕覆蓋既有結果） | 0 通過；2 預檢失敗；argparse 用法錯誤也是 2 |
 | `experiment_design.py` | 估算 Wilson 半寬、回合數、時長 | `--p`、`--target-half-width`、`--seeds`、`--reps` 等 | stdout 對照表；不執行回合 | 0 成功、4 用法 |
-| `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`） | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
+| `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，或用 `--config` 設定檔（CLI 優先）；可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`） | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
 | `result_audit.py` | 結果完整性稽核（只讀） | `--out`（目錄模式），或 `--manifest` 加 `--results`（檔案模式） | stdout 摘要；可加 `--report`、`--json`（不覆寫） | 0 完整、2 不完整、3 檔案錯誤、4 用法 |
 | `result_stats.py` | 依 (代理, 任務) 算成功率、Wilson 區間 | summary.json 或其所在目錄 | stdout md；可加 `--out`（不覆寫） | 0 成功、3 檔案／欄位錯誤、4 用法 |
 | `result_breakdown.py` | 分層、失敗原因、配對；可選 Holm 校正 | `--inputs`（summary）或 `--results`（results.jsonl，可加 `--summary`） | stdout 或 `--out` md；可加 `--csv`（都不覆寫） | 0 成功、3 檔案錯誤、4 用法 |
@@ -291,6 +293,30 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
   - 配對比較：目前只有一個代理，標「不適用」並寫明原因。
   - 時長統計。
   這些章節的標題都降一級，所以整份報告只有一個 H1。加 `--no-breakdown` 就恢復成原本的報告內容。舊的 results 沒有 `fault_types` 時，故障分層歸 `not_recorded`，不會中斷。
+- **JSON 設定檔（opt-in `--config`，草稿，待組員確認）**：把正式實驗參數寫成檔案，方便放進版控、日後重現。不給 `--config` 時，解析器、預設值和流程都和原本完全相同。
+  ```bash
+  .venv/bin/python src/agent/formal_pipeline.py --config src/agent/configs/formal_example.json --dry-run
+  .venv/bin/python src/agent/formal_pipeline.py --config my.json --reps 5     # CLI 明確給的參數優先
+  ```
+  - 欄位**只對應既有 CLI 參數**，名稱是去掉 `--` 後把 `-` 換成 `_`：
+    - `out`、`snapshot`、`seeds`、`reps`、`fault_rate`、`agents`、`tasks`、`faults`、`zones`
+    - `resume`、`no_breakdown`、`target_half_width`、`assumed_rate`、`breakdown_csv`、`holm`
+    - 另外只允許 `_comment`，用來放草稿警語等說明，不影響設定。
+    - `--dry-run` 是執行方式，不收進設定檔，請在命令列給。
+    - 測試會確認這組欄位和解析器現有的參數完全一致。
+  - 型別：
+    - `seeds`：整數陣列或逗號字串；`agents`、`tasks`、`faults`、`zones`：字串陣列或逗號字串；`zones` 可以是 null。
+    - `reps` 必須是整數，`true`、`"3"`、`1.5` 都會被拒絕。
+    - `fault_rate`、`assumed_rate`、`target_half_width` 是數字，`target_half_width` 可以是 null。
+    - 布林欄位必須是 true／false。
+  - 優先序：CLI 明確給的 > 設定檔 > 原本的預設。布林旗標在 CLI 只能開啟，所以設定檔寫 `"holm": true` 時，CLI 沒辦法再關掉。
+  - 設定檔有錯時，回 4（沿用「用法錯誤」，沒有新增結束代碼）：
+    - 包括未知欄位、型別錯誤、壞 JSON、最外層不是物件、找不到檔，一次列出全部問題。
+    - 這時不呼叫流水線、不產生任何檔案。
+    - CLI 和設定檔都沒提供必要參數，或合併後出現 `--holm` 加 `--no-breakdown` 的衝突，同樣回 4。
+  - `--config` 搭配 `--dry-run` 時，會在計畫前多印「最終生效設定」，每個欄位標示來源（CLI／設定檔／預設）。
+  - 設定檔裡的相對路徑以**目前工作目錄**為準，和 CLI 相同，不是以設定檔所在位置為準。
+  - 範例檔 `configs/formal_example.json` 標明草稿；裡面的數值只是範例，不是正式參數，合成數字不可當研究結果。設定檔本身不寫進 manifest，所以預檢指紋和原本相同。
 - **Holm 校正（opt-in，草稿）**：加 `--holm` 才在 `report.md` 的配對比較章節附上 Holm-Bonferroni 校正 p。預設不附，報告和原本相同。
   - 直接用 `result_breakdown` 原本的實作（`breakdown(..., holm_correction=True)`），比較族和缺失處理都相同，見下方 `result_breakdown` 章節。
   - 目前流水線只有 rule_baseline 一個代理，配對比較不適用。開 `--holm` 時，報告會在「配對比較：不適用」寫明 Holm 校正也不適用（m＝0），不會產生假的 p 值。
@@ -462,3 +488,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - 結束代碼不一致，這次只記錄、沒有改：`run_experiment`、`smoke_matrix` 用法錯誤回 2，其他錯誤回 1；`experiment_preflight` 的預檢失敗和用法錯誤都回 2；其他 CLI 用 3 表示檔案錯誤、4 表示用法錯誤。要不要統一，待組員確認。合成數字不可當研究結果。
 
 26. CI（`.github/workflows/test.yml`，草稿）：觸發範圍要不要限縮到特定分支（目前所有分支的 push 和所有 PR 都會跑）、要不要加 Windows／其他 Python 版本、要不要設成合併前必須通過；`requirements.txt` 裡 pytest、pyyaml、openapi-spec-validator 沒有固定版本，要不要鎖版本。這些待組員確認。合成數字不可當研究結果。
+
+27. 流水線設定檔（`formal_pipeline --config`，草稿）：設定檔錯誤沿用結束代碼 4 是否合適；相對路徑要以工作目錄為準（目前的做法），還是以設定檔所在位置為準；要不要把設定檔內容或雜湊寫進 manifest（目前不寫，指紋不變）；CLI 沒辦法關掉設定檔已開啟的布林旗標，這樣是否可以接受。這些待組員確認。範例數值不是正式參數，合成數字不可當研究結果。

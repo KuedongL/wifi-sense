@@ -18,6 +18,8 @@
 用法（在專案根目錄）：
   .venv/bin/python src/agent/formal_pipeline.py --out runs/formal_a0 --snapshot snapshots/synthetic_v1 \\
       --seeds 0,1 --reps 3 --fault-rate 0.3 [--dry-run] [--resume]
+  # opt-in 設定檔（草稿）：欄位只對應既有參數；CLI 明確給的參數優先；設定檔有錯回 4、不產生任何檔案
+  .venv/bin/python src/agent/formal_pipeline.py --config src/agent/configs/formal_example.json [--reps 5] --dry-run
 """
 
 from __future__ import annotations
@@ -319,6 +321,121 @@ def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[s
     return PipelineResult(EXIT_OK, None, [], outputs)
 
 
+# ── opt-in JSON 設定檔（草稿，待組員確認）──────────────────────────────────────
+# 欄位名稱＝既有 CLI 參數去掉 -- 後把 - 換成 _；只收這些，不發明新參數。--dry-run 是執行方式，不收進設定檔。
+
+class ConfigError(Exception):
+    pass
+
+
+def _is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _is_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _str_or_list(kind):
+    def check(v):
+        if isinstance(v, str) and v.strip():
+            return v
+        if isinstance(v, list) and v and all(kind(x) for x in v):
+            return ",".join(str(x) for x in v)
+        return None
+    return check
+
+
+def _nonempty_str(x) -> bool:
+    return isinstance(x, str) and bool(x.strip())
+
+
+CONFIG_FIELDS: dict[str, tuple[str, Callable]] = {
+    # 欄位: (型別說明, 檢查並轉成原解析器會得到的值；不合回 None)
+    "out": ("非空字串（路徑）", lambda v: Path(v) if _nonempty_str(v) else None),
+    "snapshot": ("非空字串（路徑）", lambda v: Path(v) if _nonempty_str(v) else None),
+    "seeds": ("整數陣列或逗號分隔字串", _str_or_list(_is_int)),
+    "reps": ("整數", lambda v: v if _is_int(v) else None),
+    "fault_rate": ("數字", lambda v: float(v) if _is_num(v) else None),
+    "agents": ("字串陣列或逗號分隔字串", _str_or_list(_nonempty_str)),
+    "tasks": ("字串陣列或逗號分隔字串", _str_or_list(_nonempty_str)),
+    "faults": ("字串陣列或逗號分隔字串", _str_or_list(_nonempty_str)),
+    "zones": ("字串陣列、逗號分隔字串或 null", _str_or_list(_nonempty_str)),
+    "resume": ("布林", lambda v: v if isinstance(v, bool) else None),
+    "no_breakdown": ("布林", lambda v: v if isinstance(v, bool) else None),
+    "target_half_width": ("數字或 null", lambda v: float(v) if _is_num(v) else None),
+    "assumed_rate": ("數字", lambda v: float(v) if _is_num(v) else None),
+    "breakdown_csv": ("布林", lambda v: v if isinstance(v, bool) else None),
+    "holm": ("布林", lambda v: v if isinstance(v, bool) else None),
+}
+NULLABLE = ("zones", "target_half_width")
+COMMENT_KEY = "_comment"   # 唯一允許的非參數欄位：放草稿警語等說明，不影響設定
+REQUIRED = ("out", "snapshot", "seeds", "reps", "fault_rate")
+
+
+def load_config_file(path: Path) -> dict:
+    """讀設定檔並逐欄檢查；有任何問題就丟 ConfigError（一次列出全部問題），不碰任何其他檔案。"""
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ConfigError(f"找不到設定檔：{path}")
+    except (OSError, UnicodeDecodeError) as e:
+        raise ConfigError(f"無法讀取設定檔 {path}：{e}")
+    except ValueError as e:
+        raise ConfigError(f"設定檔 {path} 不是合法的 JSON：{e}")
+    if not isinstance(raw, dict):
+        raise ConfigError(f"設定檔 {path} 最外層必須是 JSON 物件")
+    errors, out = [], {}
+    unknown = sorted(k for k in raw if k not in CONFIG_FIELDS and k != COMMENT_KEY)
+    if unknown:
+        hint = "；--dry-run 請在命令列給" if "dry_run" in unknown else ""
+        errors.append(f"未知欄位：{', '.join(unknown)}（只接受 {', '.join(CONFIG_FIELDS)}、{COMMENT_KEY}{hint}）")
+    c = raw.get(COMMENT_KEY)
+    if COMMENT_KEY in raw and not (isinstance(c, str) or (isinstance(c, list) and all(isinstance(x, str) for x in c))):
+        errors.append(f"{COMMENT_KEY} 必須是字串或字串陣列")
+    for k, v in raw.items():
+        if k not in CONFIG_FIELDS:
+            continue
+        kind, conv = CONFIG_FIELDS[k]
+        if v is None and k in NULLABLE:
+            out[k] = None
+            continue
+        got = conv(v)
+        if got is None:
+            errors.append(f"欄位 {k} 型別錯誤：應為{kind}，實際是 {json.dumps(v, ensure_ascii=False)}")
+        else:
+            out[k] = got
+    if errors:
+        raise ConfigError("；".join(errors))
+    return out
+
+
+def merge_config(ap, cli: dict, from_file: dict) -> tuple[argparse.Namespace, dict]:
+    """優先序：CLI 明確給的 > 設定檔 > 原本的預設。回傳 (與原解析器同形的 Namespace, 欄位→來源)。"""
+    defaults = vars(_build_parser().parse_args(
+        ["--out", "x", "--snapshot", "x", "--seeds", "0", "--reps", "1", "--fault-rate", "0"]))
+    merged, sources = {}, {}
+    for k in defaults:
+        if k in cli:
+            merged[k], sources[k] = cli[k], "CLI"
+        elif k in from_file:
+            merged[k], sources[k] = from_file[k], "設定檔"
+        elif k not in REQUIRED:
+            merged[k], sources[k] = defaults[k], "預設"
+    missing = [f"--{k.replace('_', '-')}" for k in REQUIRED if k not in merged]
+    if missing:
+        ap.error(f"CLI 與設定檔都沒有提供：{', '.join(missing)}")
+    return argparse.Namespace(**merged), sources
+
+
+def describe_effective_config(a: argparse.Namespace, sources: dict, path: Path) -> str:
+    lines = [f"⚠️ {WARNING}", f"最終生效設定（設定檔 {path}；優先序 CLI > 設定檔 > 預設）："]
+    for k in CONFIG_FIELDS:
+        v = getattr(a, k)
+        lines.append(f"  - {k} = {'null' if v is None else v}（來源：{sources[k]}）")
+    return "\n".join(lines)
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
@@ -326,14 +443,20 @@ class _Parser(argparse.ArgumentParser):
         sys.exit(EXIT_USAGE)
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = _Parser(description="正式實驗流水線（草稿；不呼叫 LLM）：預檢→執行→稽核→報告。"
+def _build_parser(for_config: bool = False) -> _Parser:
+    """for_config=False 是原本的解析器（參數與預設都沒改）；True 時全部參數都不必填、沒給就不出現在結果裡，
+    才分得出哪些是 CLI 明確給的。"""
+    req = not for_config
+    ap = _Parser(argument_default=argparse.SUPPRESS if for_config else None,
+                 description="正式實驗流水線（草稿；不呼叫 LLM）：預檢→執行→稽核→報告。"
                              "結束代碼 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV 匯出")
-    ap.add_argument("--out", required=True, type=Path)
-    ap.add_argument("--snapshot", required=True, type=Path)
-    ap.add_argument("--seeds", required=True, help="逗號分隔，例如 0,1,2（正式值待確認）")
-    ap.add_argument("--reps", required=True, type=int)
-    ap.add_argument("--fault-rate", required=True, type=float)
+    ap.add_argument("--config", type=Path,
+                    help="opt-in（草稿）：JSON 設定檔，欄位只對應下列既有參數；CLI 明確給的參數優先於設定檔")
+    ap.add_argument("--out", required=req, type=Path)
+    ap.add_argument("--snapshot", required=req, type=Path)
+    ap.add_argument("--seeds", required=req, help="逗號分隔，例如 0,1,2（正式值待確認）")
+    ap.add_argument("--reps", required=req, type=int)
+    ap.add_argument("--fault-rate", required=req, type=float)
     ap.add_argument("--agents", default="rule_baseline", help="目前只支援 rule_baseline；LLM 只預留")
     ap.add_argument("--tasks", default=",".join(pf.SUPPORTED_TASKS), help="只支援 D1、D4")
     ap.add_argument("--faults", default=",".join(rx.FAULTS))
@@ -350,7 +473,31 @@ def main(argv: list[str] | None = None) -> int:
                     help=f"opt-in：另在輸出目錄產出 {BREAKDOWN_CSV}（result_breakdown 的分層／配對 CSV）；預設不產")
     ap.add_argument("--holm", action="store_true",
                     help="opt-in：報告配對比較附 Holm-Bonferroni 校正 p（沿用 result_breakdown；草稿）。不能和 --no-breakdown 併用")
-    a = ap.parse_args(argv)
+    if for_config:   # 個別參數自己寫的 default 不受 argument_default 影響，要逐一改掉
+        for act in ap._actions:
+            if act.dest != "help":
+                act.default = argparse.SUPPRESS
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--config", type=Path)
+    known, _ = pre.parse_known_args(argv)
+    sources = None
+    if known.config is None:
+        ap = _build_parser()             # 沒給 --config：與原本完全相同
+        a = ap.parse_args(argv)
+    else:
+        ap = _build_parser(for_config=True)
+        cli = vars(ap.parse_args(argv))
+        try:
+            from_file = load_config_file(known.config)
+        except ConfigError as e:
+            print(f"設定檔錯誤（未執行任何步驟、未產生任何檔案）：{e}", file=sys.stderr)
+            return EXIT_USAGE
+        a, sources = merge_config(ap, cli, from_file)
     if a.holm and a.no_breakdown:
         ap.error("--holm 要附在報告的配對章節，不能和 --no-breakdown 一起用")
     try:
@@ -360,6 +507,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = pf.PreflightConfig(out_dir=a.out, seeds=seeds, reps=a.reps, fault_rate=a.fault_rate,
                              agents=pf._csv(a.agents), tasks=pf._csv(a.tasks), faults=pf._csv(a.faults),
                              zones=pf._csv(a.zones) if a.zones else None, snapshot=a.snapshot, resume=a.resume)
+    if sources is not None and a.dry_run:
+        print(describe_effective_config(a, sources, known.config))
     result = pipeline(cfg, dry_run=a.dry_run, breakdown=not a.no_breakdown,
                       target_half_width=a.target_half_width, assumed_rate=a.assumed_rate,
                       breakdown_csv=a.breakdown_csv, holm=a.holm)
