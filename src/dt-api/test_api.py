@@ -284,13 +284,27 @@ def test_snapshot_hash_is_reproducible(tmp_path):
     assert manifest["samples_sha256"] == hashlib.sha256((tmp_path / "a" / "samples.csv").read_bytes()).hexdigest()
 
 
+def _same_422_phrase(doc: dict) -> dict:
+    """422 的說明文字由 FastAPI 取自 Python 的 http.client.responses，隨 Python 版本不同：
+    3.12 以前是 "Unprocessable Entity"，3.13 起依 RFC 9110 改為 "Unprocessable Content"。
+    這不是規格內容，比對前統一成後者；其他欄位（含其他狀態碼的說明）照樣逐字比對。
+    （草稿，待組員確認：選擇改測試而不重新產生 openapi.yaml，避免換個 Python 版本又失敗。）"""
+    for ops in doc.get("paths", {}).values():
+        for op in ops.values():
+            r422 = op.get("responses", {}).get("422")
+            if r422 and r422.get("description") == "Unprocessable Entity":
+                r422["description"] = "Unprocessable Content"
+    return doc
+
+
 def test_committed_openapi_matches_code(snap):
     from openapi_spec_validator import validate
     c, _ = client(snap)
     doc = export_openapi.spec(c.app)
     validate(doc)
     committed = yaml.safe_load((Path(__file__).parent / "openapi.yaml").read_text(encoding="utf-8"))
-    assert committed == json.loads(json.dumps(doc)), "規格與程式不一致：跑 python export_openapi.py"
+    assert _same_422_phrase(committed) == _same_422_phrase(json.loads(json.dumps(doc))), \
+        "規格與程式不一致：跑 python export_openapi.py"
     ops = {o["operationId"] for p in doc["paths"].values() for o in p.values()}
     assert ops == {"list_zones", "get_zone_status", "notify_users", "list_notifications", "open_ticket",
                    "list_tickets", "set_alert_threshold", "invalidate_samples", "set_anchor"}

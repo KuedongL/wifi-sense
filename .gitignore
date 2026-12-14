@@ -11,6 +11,8 @@ venv/
 *.db
 src/dt-api/snapshots/
 results/
+# 草稿，待組員確認：run_experiment.py 的實驗輸出（results.jsonl、每回合資料庫、logs、summary.json）
+runs/
 
 # 原始量測資料含 BSSID，公開前須經指導教授審視
 data/raw/
@@ -24,3 +26,6 @@ session_*.csv
 # 系統檔
 .DS_Store
 Thumbs.db
+
+# 草稿，待組員確認：Claude Code 本機工作區（含 worktree），不上傳
+.claude/
