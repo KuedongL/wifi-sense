@@ -27,6 +27,7 @@
 | `test_result_audit.py` | 稽核驗收：完整、缺漏、重跑、重複、多餘、壞行、欄位缺失、設定不符、結束代碼 0/2/3/4 |
 | `test_require_preflight.py` | `run_experiment --require-preflight` 驗收：指紋不符拒絕、未加旗標不受影響，以及預檢→執行→稽核整條鏈 |
 | `formal_pipeline.py` | 正式實驗流水線（**草稿**）：一個指令依序做預檢→執行→稽核→報告，全部寫進同一個輸出目錄；任一步失敗就停下並用不同結束代碼回報；`--dry-run` 只印計畫；LLM 代理只預留介面 |
+| `test_result_breakdown_cli.py` | 分層 CLI 的 results.jsonl 模式驗收：真跑小矩陣後重新判分，結果與 summarize 後相同且不寫檔、不改資料庫；`--summary` 提供判定與不一致報錯；配對、`--holm` opt-in、`--csv`；`--out`／`--csv` 已存在先拒絕；壞輸入回 3、用法錯誤回 4 |
 | `test_holm_correction.py` | Holm 校正驗收：手算對照、單一比較、相同 p 值、p=1、缺失不計入 m、單調性、預設報告與 CSV 不變、`--holm` 旗標 |
 | `test_csv_export.py` | CSV 匯出驗收：欄位、讀回、空資料、unknown/not_recorded、配對列、CLI 不覆寫 |
 | `test_seed_breakdown.py` | 逐 seed 對照驗收：多 seed 分列、unknown、空資料、Wilson 重用、Markdown 與報告嵌入、預設合併口徑未改 |
@@ -276,6 +277,23 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
   - 舊 summary 沒有 `fault_types` 欄位的回合歸 `not_recorded`，**不會當成 `none`**。
   - 對應不到工具的請求歸 `unknown`。
   指標和依區域分層相同，Markdown 多一個「依故障類型分層」章節，CLI 介面不變。
+- **由 results.jsonl 重產（CLI `--results` 模式，草稿）**：原本的 `--inputs`（讀 summary.json）不變；另外可以直接從 results.jsonl 重產同一份分層報告，內容包括區域與故障分層、失敗原因、配對，以及 seed、infra 和時長對照。
+  ```bash
+  .venv/bin/python src/agent/result_breakdown.py --results runs/formal_a0                # 用 checker 重新判分
+  .venv/bin/python src/agent/result_breakdown.py --results runs/formal_a0/seed0 \
+      --summary runs/formal_a0/seed0/summary.json --pair A0 A1 --holm --out bd.md --csv bd.csv
+  ```
+  - 輸入可以是檔案或目錄。給目錄時，找 `results.jsonl` 和 `seed*/results.jsonl`。同一回合有多筆紀錄時取最後一筆，和 `summarize` 相同。
+  - 判定來源（done 回合）：
+    - 有用 `--summary` 指定**同目錄**的 summary.json 時，取它的判定。summary 少了某個 done 回合的判定，或狀態對不上時，直接報錯，不會混著用。
+    - 沒給 `--summary` 時，用既有的 `run_experiment.judge`（checker）重新判分。判分在**暫存複本**上做：會複製 run_config.json 和該回合的資料庫，原本的目錄和資料庫一個位元都不改，也不寫 summary.json。有測試比對前後的檔案內容。
+  - 有測試確認：同一批真跑結果，用 `--results` 重新判分，和 `summarize` 後用 `--inputs` 讀，兩者的分層、配對、時長等結果完全相同（只有來源路徑不同）。統計口徑沒有改。
+  - `--holm` 照舊是 opt-in，必須搭配 `--pair`；`--csv` 沿用既有的 `to_csv`。
+  - `--out` 和 `--csv` 會**先檢查**：只要有一個已經存在，就回 3、什麼都不寫，避免寫了一個檔才發現另一個已存在。
+  - 結束代碼：0 成功；3 檔案錯誤；4 用法錯誤。
+    - 3 包括：找不到輸入、目錄裡沒有 results.jsonl、壞行（標出行號）、紀錄缺 `trial_id`／`agent`／`task`／`zone`／`rep`／`status`、找不到 summary、summary 旁邊沒有對應的 results、summary 和 results 不一致、重新判分時缺 run_config.json 或資料庫、checker 失敗。
+    - 4 包括：`--inputs` 和 `--results` 都沒給或都給、`--summary` 沒搭配 `--results`、`--holm` 沒搭配 `--pair`。
+  - results.jsonl 模式讀到壞行時直接報錯；`run_experiment.read_results` 則會略過壞行。這是刻意比較嚴格，避免壞檔算出看似正常的數字。
 - **多重比較校正（Holm-Bonferroni，opt-in，草稿）**：加 `--holm`（必須搭配 `--pair`），或在程式裡呼叫 `breakdown(..., holm_correction=True)`，配對章節才多一欄「Holm 校正 p」，整體那一行也會附上校正值和 m。
   - 方法：把 p 值由小到大排序，第 i 個乘上 (m−i+1)，超過 1 就取 1，再取累積最大值，讓校正後的值保持單調。只用標準函式庫。只有一個比較時，校正值等於原值。
   - 比較族目前是「這份報告配對章節的所有 p 值」，也就是整體加各任務。p 值缺失或不適用（None、NaN、超出 0–1）時不納入 m，表上顯示「—」，並註明有幾個沒納入。
@@ -360,3 +378,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 21. `result_stats` 獨立 CLI（草稿）：缺欄位時目前整批拒絕（結束代碼 3），還是要改成略過並警告；必要欄位要不要再加 `zone`、`rep`；給目錄時要不要再往下找更多層。這些待組員確認。合成數字不可當研究結果。
 
 22. 稽核 CLI 檔案模式（`result_audit --results`，草稿）：推不出 seed 時要不要加 `--seed` 手動指定、摘要檔旗標名稱 `--report`（因為 `--out` 已經是輸出目錄）是否合適，待組員確認。合成數字不可當研究結果。
+
+23. 分層 CLI 的 results.jsonl 模式（`result_breakdown --results`，草稿）：沒給 `--summary` 時，預設用 checker 重新判分，還是要求一定要有 summary；壞行要整批拒絕（目前的做法），還是略過並警告。這些待組員確認。合成數字不可當研究結果。

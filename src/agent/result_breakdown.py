@@ -3,7 +3,8 @@
 
 ⚠️ 草稿：分層、失敗原因與配對比較的口徑都待組員與老師確認。
 ⚠️ 合成資料只驗證程式流通，跑出來的任何數字都不可以當研究結果寫進論文或報告。
-只讀既有的 summary.json（run_experiment summarize 的產出），不重新判分、不連伺服器、不呼叫 LLM。
+預設只讀既有的 summary.json（run_experiment summarize 的產出），不重新判分、不連伺服器、不呼叫 LLM。
+--results 模式改讀 results.jsonl；判定取自 --summary，或用既有 checker 在暫存複本上重新判分（不寫回任何檔）。
 
 彙整：
 1. 分層：依 (代理, 任務, 區域) 算已判定回合、成功、成功率與 Wilson 95% 區間（重用 result_stats.wilson）、
@@ -32,11 +33,16 @@
 8. 多重比較校正（opt-in）：--holm 時配對章節多一欄 Holm-Bonferroni 校正 p 值（整體＋各任務為一族），
    預設不顯示；CSV 格式不變。
 
-結束代碼：0 成功；3 檔案錯誤（找不到輸入、讀不了、沒有任何 summary.json、--out 已存在）；4 用法錯誤。
+9. results.jsonl 模式（草稿）：--results 由 results.jsonl 重建回合列（同一回合取最後一筆，與 summarize 相同），
+   判定取自同目錄的 --summary，或用既有 checker 在暫存複本上重新判分；不寫任何結果檔、不改原資料庫。
+
+結束代碼：0 成功；3 檔案錯誤（找不到輸入、讀不了、壞行、缺欄位、無法判分、--out／--csv 已存在）；4 用法錯誤。
 
 用法（在專案根目錄）：
   .venv/bin/python src/agent/result_breakdown.py --inputs runs/formal_a0
   .venv/bin/python src/agent/result_breakdown.py --inputs runs/formal_a0 --pair A0 A1 --out runs/formal_a0/breakdown.md
+  .venv/bin/python src/agent/result_breakdown.py --results runs/formal_a0 [--summary runs/formal_a0/seed0/summary.json] \
+      [--pair A0 A1 --holm] [--csv breakdown.csv]
 """
 
 from __future__ import annotations
@@ -474,10 +480,142 @@ def to_csv(result: dict) -> str:
     return buf.getvalue()
 
 
+# ── 從 results.jsonl 重產（CLI 的 --results 模式，草稿）────────────────────────
+
+RESULTS = "results.jsonl"
+
+
+def find_results(paths) -> list[Path]:
+    """檔案就用該檔；目錄則找該目錄的 results.jsonl 與 seed*/results.jsonl。同一個檔只算一次。"""
+    found, seen = [], set()
+    for raw in paths:
+        p = Path(raw)
+        if p.is_file():
+            candidates = [p]
+        elif p.is_dir():
+            candidates = ([p / RESULTS] if (p / RESULTS).is_file() else []) + \
+                sorted(q for q in p.glob(f"seed*/{RESULTS}") if q.is_file())
+        else:
+            raise BreakdownFileError(f"找不到輸入：{p}")
+        for c in candidates:
+            if c.resolve() not in seen:
+                seen.add(c.resolve())
+                found.append(c)
+    if not found:
+        raise BreakdownFileError(f"輸入裡沒有任何 {RESULTS}：{[str(x) for x in paths]}")
+    return found
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    """嚴格讀取：壞行直接報錯（指出行號），不像 run_experiment.read_results 那樣略過。"""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as e:
+        raise BreakdownFileError(f"無法讀取 {path}：{e}")
+    out = []
+    for no, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            raise BreakdownFileError(f"{path} 第 {no} 行不是合法的 JSON：{line[:60]!r}")
+        if not isinstance(rec, dict):
+            raise BreakdownFileError(f"{path} 第 {no} 行不是 JSON 物件")
+        out.append(rec)
+    return out
+
+
+_RESULT_FIELDS = ("trial_id", "agent", "task", "zone", "rep", "status")
+
+
+def _summary_verdicts(path: Path) -> dict[str, dict]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise BreakdownFileError(f"無法讀取 summary {path}：{e}")
+    trials = data.get("trials") if isinstance(data, dict) else None
+    if not isinstance(trials, list):
+        raise BreakdownFileError(f"{path} 沒有 trials 清單，不像 run_experiment 的 summary.json")
+    return {t["trial_id"]: t for t in trials if isinstance(t, dict) and "trial_id" in t}
+
+
+def _judge_readonly(rec: dict, run_dir: Path) -> dict:
+    """用既有 checker（run_experiment.judge）重新判分，但在暫存複本上做，不碰原本的資料庫與目錄。"""
+    import shutil
+    import tempfile
+    import run_experiment as rx
+    cfg = run_dir / "run_config.json"
+    if not cfg.is_file():
+        raise BreakdownFileError(f"{run_dir} 沒有 run_config.json，無法重新判分；請改用 --summary 提供已判分的 summary.json")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        shutil.copy2(cfg, tmp / "run_config.json")
+        if rec.get("task") == "D4":
+            db = run_dir / str(rec.get("db", ""))
+            if not rec.get("db") or not db.is_file():
+                raise BreakdownFileError(f"{rec.get('trial_id')} 的資料庫不存在：{db}；無法重新判分")
+            (tmp / rec["db"]).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(db, tmp / rec["db"])
+        try:
+            return rx.judge(rec, tmp)
+        except BreakdownFileError:
+            raise
+        except Exception as e:  # noqa: BLE001 — checker 或快照有問題，回報清楚的錯誤
+            raise BreakdownFileError(f"{rec.get('trial_id')} 重新判分失敗：{type(e).__name__}: {e}")
+
+
+def load_results(paths, summaries=()) -> list[dict]:
+    """由 results.jsonl 重建與 summarize() 相同格式的回合列（同一回合取最後一筆），不寫任何檔。
+
+    done 回合的 verdict：同目錄有用 --summary 指定的 summary.json 就取它的判定；否則用 checker 重新判分。
+    """
+    import run_experiment as rx
+    by_dir: dict[Path, Path] = {}
+    for sp in summaries:
+        sp = Path(sp)
+        if not sp.is_file():
+            raise BreakdownFileError(f"找不到 summary：{sp}")
+        by_dir[sp.parent.resolve()] = sp
+    files = find_results(paths)
+    unused = set(by_dir) - {f.parent.resolve() for f in files}
+    if unused:
+        raise BreakdownFileError("下列 summary 旁邊沒有對應的 results.jsonl："
+                                 + "、".join(str(by_dir[d]) for d in sorted(unused)))
+    rows = []
+    for path in files:
+        records = _read_jsonl(path)
+        for i, rec in enumerate(records):
+            lacking = [k for k in _RESULT_FIELDS if k not in rec]
+            if lacking:
+                raise BreakdownFileError(f"{path} 第 {i + 1} 筆紀錄缺欄位 {lacking}")
+        sp = by_dir.get(path.parent.resolve())
+        verdicts = _summary_verdicts(sp) if sp else None
+        for tid, rec in sorted(rx.latest_by_trial(records).items()):
+            row = {"trial_id": tid, "agent": rec["agent"], "task": rec["task"], "zone": rec["zone"],
+                   "rep": rec["rep"], "status": rec["status"], "seconds": rec.get("seconds"), "source": str(path)}
+            row.update({k: rec[k] for k in rx.FAULT_FIELDS if k in rec})
+            if rec["status"] == "done":
+                if verdicts is not None:
+                    t = verdicts.get(tid)
+                    if not t or not isinstance(t.get("verdict"), dict) or t.get("status") != "done":
+                        raise BreakdownFileError(f"{sp} 沒有 {tid} 的 done 判定（與 {path} 不一致）；"
+                                                 "請重新 summarize，或拿掉 --summary 改用 checker 重新判分")
+                    row["verdict"] = t["verdict"]
+                else:
+                    row["verdict"] = _judge_readonly(rec, path.parent)
+            rows.append(row)
+    return rows
+
+
 # ── 彙整與輸出 ────────────────────────────────────────────────────────────────
 
 def breakdown(paths, pair: tuple[str, str] | None = None, holm_correction: bool = False) -> dict:
-    trials = load_trials(paths)
+    return breakdown_rows(load_trials(paths), pair, holm_correction)
+
+
+def breakdown_rows(trials: list[dict], pair: tuple[str, str] | None = None, holm_correction: bool = False) -> dict:
+    """與 breakdown() 相同，但直接吃已讀好的回合列（每列需有 source）。results.jsonl 模式用。"""
     out = {"draft": True, "warning": WARNING, "sources": sorted({t["source"] for t in trials}),
            "trials": len(trials), "strata": stratify(trials), "fault_strata": stratify_by_fault(trials),
            "fault_note": FAULT_NOTE, "failures": failure_reasons(trials),
@@ -624,19 +762,35 @@ class _Parser(argparse.ArgumentParser):
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = _Parser(description="分層與配對統計（草稿；只讀 summary.json）。結束代碼 0 成功、3 檔案錯誤、4 用法錯誤")
-    ap.add_argument("--inputs", nargs="+", required=True, type=Path,
+    ap = _Parser(description="分層與配對統計（草稿；只讀檔，不寫回結果）。結束代碼 0 成功、3 檔案錯誤、4 用法錯誤")
+    ap.add_argument("--inputs", nargs="+", type=Path,
                     help="summary.json 檔或目錄（目錄會找 summary.json 與 seed*/summary.json）")
+    ap.add_argument("--results", nargs="+", type=Path,
+                    help="改由 results.jsonl 重產（檔或目錄；目錄會找 results.jsonl 與 seed*/results.jsonl）")
+    ap.add_argument("--summary", nargs="+", type=Path, default=[],
+                    help="搭配 --results：同目錄的 summary.json 提供判定；沒給的目錄用 checker 在暫存複本上重新判分")
     ap.add_argument("--pair", nargs=2, metavar=("A", "B"), help="配對比較兩個代理，例如 A0 A1")
     ap.add_argument("--out", type=Path, help="另把 Markdown 寫到這個路徑（已存在就拒絕，不覆寫）")
     ap.add_argument("--csv", type=Path, help="另把分層／seed／infra 敏感度／配對結果寫成 CSV（UTF-8 BOM；已存在就拒絕，不覆寫）")
     ap.add_argument("--holm", action="store_true",
                     help="opt-in：配對章節加 Holm-Bonferroni 校正 p 值（需搭配 --pair；草稿待確認）。CSV 格式不變")
     a = ap.parse_args(argv)
+    if (a.inputs is None) == (a.results is None):
+        ap.error("--inputs（summary.json）與 --results（results.jsonl）要擇一提供")
+    if a.summary and a.results is None:
+        ap.error("--summary 只能搭配 --results 使用")
     if a.holm and not a.pair:
         ap.error("--holm 需要搭配 --pair")
+    for target in (a.out, a.csv):   # 先檢查，避免寫了一個檔才發現另一個已存在
+        if target is not None and target.exists():
+            print(f"檔案錯誤：{target} 已存在，不覆寫", file=sys.stderr)
+            return EXIT_FILE_ERROR
+    pair = tuple(a.pair) if a.pair else None
     try:
-        result = breakdown(a.inputs, tuple(a.pair) if a.pair else None, holm_correction=a.holm)
+        if a.results is not None:
+            result = breakdown_rows(load_results(a.results, a.summary), pair, holm_correction=a.holm)
+        else:
+            result = breakdown(a.inputs, pair, holm_correction=a.holm)
     except BreakdownFileError as e:
         print(f"檔案錯誤：{e}", file=sys.stderr)
         return EXIT_FILE_ERROR
