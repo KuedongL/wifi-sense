@@ -8,6 +8,7 @@ venv/
 # 執行時產生的資料：不上傳
 *.sqlite
 *.sqlite3
+*.sqlite3-*
 *.db
 src/dt-api/snapshots/
 results/
@@ -24,3 +25,8 @@ session_*.csv
 # 系統檔
 .DS_Store
 Thumbs.db
+
+# 本機訓練模型與安裝檔
+*.joblib
+*.apk
+.ruff_cache/

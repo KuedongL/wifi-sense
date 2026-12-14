@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/dashboard/icon.svg">
+<title>WiFi-Sense ｜ 平台管理</title>
+<link rel="stylesheet" href="/dashboard/styles.css?v=platform-2">
+<script defer src="/dashboard/app.js?v=platform-2"></script>
+</head>
+<body>
+<section id="startup" role="status">
+<h1>WiFi-Sense 平台管理</h1>
+<p>正在載入管理後台…</p>
+<p>若畫面停留在這裡，請確認伺服器已啟動，並按 Ctrl + F5 重新載入。</p>
+<a href="/index.html?view=platform-2">重新開啟後台</a>
+</section>
+<template id="logo"><span class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 11Q16 0 29 11M7.5 16Q16 9 24.5 16M12 21Q16 17.5 20 21" stroke="white" stroke-width="3" stroke-linecap="round" fill="none"/><circle cx="16" cy="26" r="2" fill="white"/></svg></span>WiFi-Sense</template>
+<div id="auth" hidden>
+<form id="signin" class="card">
+<div class="brand"></div><h1>登入管理後台</h1><p>僅供 WiFi-Sense 製作團隊使用。</p>
+<label>網站管理金鑰<input required id="key" type="password" autocomplete="current-password" placeholder="輸入管理金鑰"></label>
+<p role="alert" class="error" id="loginError"></p>
+<button class="primary">登入</button>
+</form>
+</div>
+<div id="shell" hidden>
+<button id="shade" aria-label="收合導覽"></button>
+<aside>
+<a class="brand" href="#home"></a>
+<nav id="nav" aria-label="管理選單"></nav>
+<div class="account"><span class="avatar">製</span><div><strong>製作團隊</strong><small>平台管理員</small></div><button class="icon" title="登出" aria-label="登出" id="logout"></button></div>
+</aside>
+<div class="workspace">
+<header><button class="icon" id="menu" aria-label="展開導覽"></button><span class="crumb">管理後台</span><span class="separator">/</span><strong id="current">平台總覽</strong>
+<div class="right"><span id="env"></span><span class="divider"></span><span id="clock"></span><button class="icon" id="refresh" title="重新整理" aria-label="重新整理"></button></div>
+</header>
+<main><p class="error" id="problem" role="alert"></p>
+<div class="headline"><h1 id="title">平台總覽</h1><div id="actions"></div></div>
+<div id="view"></div></main></div>
+</div>
+<dialog id="modal" aria-labelledby="formTitle"><form id="edit"><div id="fields"></div><div class="error" role="alert" id="warning"></div><footer><button type="button" id="cancel">取消</button><button id="save" class="primary">儲存</button></footer></form></dialog>
+<div id="toast" role="status" hidden></div>
+<noscript>請開啟 JavaScript 以使用管理後台。</noscript>
+</body></html>

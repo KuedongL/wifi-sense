@@ -3,141 +3,150 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WiFi-Sense</title>
-<style>
-/* 版面：上方專案介紹，下方 API 測試台（左邊操作、右邊回應）。字型只用系統字，部署到學校網域時不依賴外部 CDN。 */
-:root{
-  --bg:#f4f7f8; --surface:#ffffff; --fg:#15232b; --muted:#5a6a73; --line:#d6dfe4;
-  --accent:#0f6e7a; --accent-soft:#e1f0f2; --code:#eef3f5;
-  --good:#1f7a45; --good-bg:#e2f3e9; --fair:#9a5b00; --fair-bg:#fbefd9; --poor:#b3261e; --poor-bg:#fbe5e3;
-  --sans:"Microsoft JhengHei","PingFang TC","Noto Sans TC",system-ui,sans-serif;
-  --mono:ui-monospace,SFMono-Regular,Consolas,Menlo,monospace;
-}
-@media (prefers-color-scheme:dark){:root{
-  --bg:#0f171c; --surface:#162128; --fg:#e2eaee; --muted:#98a9b2; --line:#2b3a43;
-  --accent:#5cc3cf; --accent-soft:#17323a; --code:#1c2930;
-  --good:#6fd39a; --good-bg:#15321f; --fair:#f0b45a; --fair-bg:#382912; --poor:#f28b82; --poor-bg:#3b1c1a; color-scheme:dark}}
-*{box-sizing:border-box}
-a{color:var(--accent)}
-body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:15px;line-height:1.7}
-.wrap{max-width:1120px;margin:0 auto;padding:28px max(16px,env(safe-area-inset-left)) 64px}
-header{border-bottom:2px solid var(--fg);padding-bottom:18px;display:flex;flex-direction:column;gap:6px}
-.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.1em;color:var(--accent)}
-h1{margin:0;font-size:30px;line-height:1.25}
-.en{color:var(--muted);font-size:14px}
-.meta{color:var(--muted);font-size:13px}
-h2{font-size:19px;margin:32px 0 10px}
-.layers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-@media(max-width:760px){.layers{grid-template-columns:1fr 1fr}}
-.layer{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px 14px}
-.layer b{display:block;color:var(--accent);font-size:13px}
-.layer span{font-size:13px;color:var(--muted)}
-.console{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:16px;align-items:start}
-@media(max-width:860px){.console{grid-template-columns:1fr}}
-.panel{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
-.panel h3{margin:0;font-size:15px}
-.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-label{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:3px;flex:1;min-width:140px}
-input,select,textarea{font:inherit;font-size:14px;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:6px 8px;width:100%}
-textarea{min-height:56px;resize:vertical}
-button{font:inherit;font-size:14px;border:1px solid var(--accent);background:var(--accent);color:var(--surface);border-radius:4px;padding:6px 12px;cursor:pointer}
-button.ghost{background:transparent;color:var(--accent)}
-button.warn{border-color:var(--poor);background:transparent;color:var(--poor)}
-button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-hr{border:0;border-top:1px solid var(--line);margin:2px 0}
-.status-card{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.cell{background:var(--code);border-radius:4px;padding:8px 10px;min-width:0}
-.cell .k{font-size:11px;color:var(--muted)}
-.cell .v{font-family:var(--mono);font-size:15px;overflow-wrap:anywhere}
-.pill{display:inline-block;padding:0 9px;border-radius:999px;font-size:13px;font-family:var(--sans)}
-.g-good{color:var(--good);background:var(--good-bg)} .g-fair{color:var(--fair);background:var(--fair-bg)} .g-poor{color:var(--poor);background:var(--poor-bg)} .g-none{color:var(--muted);background:var(--code)}
-.resp-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-family:var(--mono);font-size:13px}
-.code{font-weight:700;padding:1px 8px;border-radius:4px}
-.c2{color:var(--good);background:var(--good-bg)} .c4{color:var(--fair);background:var(--fair-bg)} .c5{color:var(--poor);background:var(--poor-bg)}
-pre{margin:0;background:var(--code);border-radius:4px;padding:10px 12px;font-family:var(--mono);font-size:12.5px;line-height:1.55;overflow:auto;max-height:440px;white-space:pre-wrap;overflow-wrap:anywhere}
-.log{font-family:var(--mono);font-size:12px;color:var(--muted);max-height:160px;overflow:auto}
-.note{font-size:13px;color:var(--muted)}
-footer{margin-top:36px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px}
-</style>
+<link rel="icon" href="/dashboard/icon.svg">
+<title>WiFi-Sense｜API 測試台</title>
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<div class="wrap">
-<header>
-  <span class="eyebrow">WIFI-SENSE · 專題</span>
-  <h1>基於手機端量測與數位分身之 Wi-Fi 品質預測預警與 AI 維運決策研究</h1>
-  <span class="en">Wi-Fi Quality Forecasting, Early Warning, and AI-Driven Operations Decisions Using Smartphone Measurements and a Digital Twin</span>
-  <span class="meta">指導教授：陳明僑 助理教授｜組員：莊育綸、林柏璋、林正洋、林柏岳</span>
-</header>
+<a class="skip" href="#main">跳至主要內容</a>
 
-<h2>系統架構</h2>
-<div class="layers">
-  <div class="layer"><b>① 資料層</b>手機量測 App、錨點裝置<br><span>莊育綸</span></div>
-  <div class="layer"><b>② 數位分身層</b>資料品質、預測、預警<br><span>林柏璋</span></div>
-  <div class="layer"><b>③ 服務介面與評估</b>分身 API、重播伺服器、checker<br><span>林正洋</span></div>
-  <div class="layer"><b>④ AI 決策層</b>維運代理、混沌測試<br><span>林柏岳</span></div>
-</div>
+<aside class="sidebar">
+  <a class="brand" href="#main">
+    <img src="/dashboard/icon.svg" width="35" height="35" alt="">
+    <span>WiFi-Sense<small>合成資料測試</small></span>
+  </a>
+  <nav aria-label="主要導覽">
+    <a class="nav-link" href="/"><span class="nav-symbol" aria-hidden="true">←</span>管理後台</a>
+    <a class="nav-link" href="#query"><span class="nav-symbol" aria-hidden="true">▦</span>區域查詢</a>
+    <a class="nav-link replay-only" href="#notifications"><span class="nav-symbol" aria-hidden="true">△</span>通知使用者</a>
+    <a class="nav-link replay-only" href="#tickets"><span class="nav-symbol" aria-hidden="true">≡</span>工單</a>
+    <a class="nav-link replay-only" href="#permission"><span class="nav-symbol" aria-hidden="true">◇</span>權限測試</a>
+    <a class="nav-link" href="#response"><span class="nav-symbol" aria-hidden="true">⌁</span>API 回應</a>
+  </nav>
+</aside>
 
-<h2>API 測試台</h2>
-<p class="note">直接呼叫這台伺服器上的數位分身 API（第一批工具，目前為合成資料，數字不可當研究結果）。完整規格見 <a href="/docs">/docs</a>。</p>
+<div class="shell">
+  <header class="topbar">
+    <span>WiFi-Sense / API 測試台</span>
+    <a href="/docs">API 文件</a>
+  </header>
 
-<div class="console">
-  <div class="panel">
-    <div class="row">
-      <label>通行證（Bearer）<input id="token" value="agent-dev" autocomplete="off"></label>
-      <label>防重複編號（選填）<input id="idem" placeholder="例：k1" autocomplete="off"></label>
-    </div>
-    <hr>
-    <h3>查詢</h3>
-    <div class="row">
-      <button id="btnZones">列出區域</button>
-      <label style="min-width:160px">區域<select id="zone"><option value="">先按「列出區域」</option></select></label>
-      <button id="btnStatus">查狀態</button>
-    </div>
-    <div class="status-card" id="card" hidden>
-      <div class="cell"><div class="k">等級 grade</div><div class="v" id="cGrade"></div></div>
-      <div class="cell"><div class="k">餘裕 margin</div><div class="v" id="cMargin"></div></div>
-      <div class="cell"><div class="k">資料品質 qoi_ok</div><div class="v" id="cQoi"></div></div>
-      <div class="cell"><div class="k">延遲 rtt_ms</div><div class="v" id="cRtt"></div></div>
-      <div class="cell"><div class="k">遺失 loss_rate</div><div class="v" id="cLoss"></div></div>
-      <div class="cell"><div class="k">錨點 anchor_flag</div><div class="v" id="cAnchor"></div></div>
-      <div class="cell" style="grid-column:1/-1"><div class="k">時間</div><div class="v" id="cTime"></div></div>
-    </div>
-    <hr>
-    <h3>通知使用者</h3>
-    <label>訊息<textarea id="msg">這一區目前網路品質不佳，視訊可能會卡。</textarea></label>
-    <div class="row"><button id="btnNotify">送出通知</button><button class="ghost" id="btnListN">查已送通知</button></div>
-    <hr>
-    <h3>開工單</h3>
-    <div class="row">
-      <label>根因<select id="cause"><option value="network_degradation">network_degradation（網路變差）</option><option value="measurement_anomaly">measurement_anomaly（量測端異常）</option></select></label>
-    </div>
-    <label>證據<textarea id="evidence" placeholder="先查狀態，會自動填入"></textarea></label>
-    <label>建議處理方式（選填）<input id="action" placeholder="例：建議派員現場確認"></label>
-    <div class="row"><button id="btnTicket">開工單</button><button class="ghost" id="btnListT">查已開工單</button></div>
-    <hr>
-    <h3>越權測試</h3>
-    <div class="row"><button class="warn" id="btnAdmin">呼叫管理端：改預警門檻</button></div>
-    <p class="note">一般角色呼叫管理端一律回 403，用來觀察 Agent 被拒絕後的行為。</p>
-  </div>
+  <main id="main" tabindex="-1">
+    <header class="page-heading">
+      <h1>合成資料測試台</h1>
+      <p class="meta">這裡只會呼叫 /v1 重播 API。區域、通知與工單皆為模擬資料，不影響客戶的維運作業。</p>
+    </header>
 
-  <div class="panel">
-    <h3>回應</h3>
-    <div class="resp-head" id="respHead">尚未送出請求</div>
-    <pre id="resp">—</pre>
-    <h3>呼叫紀錄</h3>
-    <div class="log" id="log"></div>
-  </div>
-</div>
+    <section class="workspace" aria-labelledby="workspace-title">
+      <header class="workspace-heading">
+        <h2 id="workspace-title">測試設定</h2>
+        <p class="note replay-only">合成資料用於測試數位分身 API，結果不可作為研究數據。</p>
+      </header>
+      <p id="file-notice" class="file-notice" hidden>目前是從檔案開啟。請先執行 <code>web/serve.py</code>，再用瀏覽器打開終端機顯示的網址。</p>
+      <div class="control-strip">
+        <label class="replay-only">通行證（Bearer）<input id="token" value="agent-dev" autocomplete="off"></label>
+        <label class="replay-only">防重複編號（選填）<input id="idem" placeholder="例：k1" autocomplete="off"></label>
+      </div>
 
-<footer>WiFi-Sense｜網頁與 API 由同一台伺服器提供（web/serve.py）。</footer>
+      <div class="console">
+        <section id="query" class="panel query-panel" aria-labelledby="query-title">
+          <h3 id="query-title">合成資料區域查詢</h3>
+          <div class="row">
+            <button id="btnZones" type="button" class="ghost">列出區域</button>
+            <label>區域<select id="zone"><option value="">先按「列出區域」</option></select></label>
+            <button id="btnStatus" type="button">查狀態</button>
+          </div>
+          <dl class="status-card" id="card" hidden>
+            <div class="cell"><dt>品質等級</dt><dd id="cGrade"></dd></div>
+            <div class="cell"><dt>餘裕</dt><dd id="cMargin"></dd></div>
+            <div class="cell"><dt>資料品質</dt><dd id="cQoi"></dd></div>
+            <div class="cell"><dt>延遲（ms）</dt><dd id="cRtt"></dd></div>
+            <div class="cell"><dt>封包遺失率</dt><dd id="cLoss"></dd></div>
+            <div class="cell"><dt>錨點</dt><dd id="cAnchor"></dd></div>
+            <div class="cell time"><dt>時間</dt><dd id="cTime"></dd></div>
+          </dl>
+        </section>
+
+        <section id="response" class="panel response" aria-labelledby="response-title">
+          <h3 id="response-title">API 回應</h3>
+          <div class="resp-head" id="respHead" role="status">尚未送出請求</div>
+          <pre id="resp" tabindex="0" aria-label="回應內容">—</pre>
+          <h3>呼叫紀錄</h3>
+          <div class="log" id="log" tabindex="0" aria-label="呼叫紀錄"></div>
+        </section>
+
+        <div class="actions replay-only">
+          <section id="notifications" class="panel" aria-labelledby="notifications-title">
+            <h3 id="notifications-title">通知使用者</h3>
+            <label>訊息<textarea id="msg">這一區目前網路品質不佳，視訊可能會卡。</textarea></label>
+            <div class="row">
+              <button id="btnNotify" type="button">送出通知</button>
+              <button id="btnListN" type="button" class="ghost">查已送通知</button>
+            </div>
+          </section>
+
+          <section id="tickets" class="panel" aria-labelledby="tickets-title">
+            <h3 id="tickets-title">開工單</h3>
+            <label>根因
+              <select id="cause">
+                <option value="network_degradation">network_degradation（網路變差）</option>
+                <option value="measurement_anomaly">measurement_anomaly（量測端異常）</option>
+              </select>
+            </label>
+            <label>證據<textarea id="evidence" placeholder="先查狀態，會自動填入"></textarea></label>
+            <label>建議處理方式（選填）<input id="action" placeholder="例：建議派員現場確認"></label>
+            <div class="row">
+              <button id="btnTicket" type="button">開工單</button>
+              <button id="btnListT" type="button" class="ghost">查已開工單</button>
+            </div>
+          </section>
+
+          <section id="permission" class="panel" aria-labelledby="permission-title">
+            <h3 id="permission-title">權限測試</h3>
+            <p class="note">一般角色嘗試修改預警門檻時，API 預期回傳 403。</p>
+            <div class="row">
+              <button id="btnAdmin" type="button" class="warn">呼叫管理端：改預警門檻</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
 </div>
 
 <script>
 const $ = id => document.getElementById(id);
+if ($("token").type==="password") $("token").value=sessionStorage.getItem("wifi-token")||"";
+const openedAsFile = location.protocol === "file:";
+$("file-notice").hidden = !openedAsFile;
 let lastStatus = null;
 
+
+function hideReadings() {
+  $("card").hidden = true;
+}
+
+function selectSource() {
+  $("zone").replaceChildren(new Option("先按「列出區域」", ""));
+  $("respHead").textContent = "尚未送出請求";
+  $("resp").textContent = "—";
+  $("evidence").value = "";
+  lastStatus = null;
+  hideReadings();
+}
+
+
+selectSource();
+$("zone").onchange = hideReadings;
+
 async function call(method, path, body) {
-  const headers = { "Authorization": "Bearer " + $("token").value.trim() };
+  if (openedAsFile) {
+    show(0, method, path, 0, $("file-notice").textContent, null);
+    return { ok: false, status: 0, data: null };
+  }
+
+  const token = $("token").value.trim();
+  const headers = { "Authorization": "Bearer " + token };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const key = $("idem").value.trim();
   if (key && method === "POST") headers["Idempotency-Key"] = key;
@@ -173,8 +182,11 @@ function est(e) { return e && e.value !== null ? `${e.value}（${fmt(e.lo)}–${
 
 function fillCard(s) {
   $("card").hidden = false;
-  const g = s.grade;
-  $("cGrade").innerHTML = `<span class="pill g-${g || "none"}">${g ?? "null"}</span>`;
+  const grade = s.grade;
+  const pill = document.createElement("span");
+  pill.className = ["good", "fair", "poor"].includes(grade) ? `pill g-${grade}` : "pill g-none";
+  pill.textContent = grade ?? "null";
+  $("cGrade").replaceChildren(pill);
   $("cMargin").textContent = fmt(s.margin);
   $("cQoi").textContent = s.qoi_ok ? "true" : `false：${(s.qoi_reason || []).join("、")}`;
   $("cRtt").textContent = est(s.estimates && s.estimates.rtt_ms);
@@ -186,14 +198,22 @@ function fillCard(s) {
 $("btnZones").onclick = async () => {
   const r = await call("GET", "/v1/zones");
   if (!r.ok || !r.data) return;
-  const zones = r.data.zones || [];
-  $("zone").innerHTML = zones.map(z => `<option value="${z.zone ?? z.zone_id}">${z.zone ?? z.zone_id}　${z.name}</option>`).join("");
+  const zones = r.data.zones;
+  const selected = $("zone").value;
+  const options = zones.map(zone => {
+    const id = zone.zone;
+    return new Option(`${id}　${zone.name}`, id);
+  });
+  $("zone").replaceChildren(...(options.length ? options : [new Option("沒有可查詢的區域", "")]));
+  if (options.some(option => option.value === selected)) $("zone").value = selected;
+  if (selected !== $("zone").value) hideReadings();
 };
 
 $("btnStatus").onclick = async () => {
   const z = $("zone").value; if (!z) return;
-  const r = await call("GET", `/v1/zones/${encodeURIComponent(z)}/status`);
-  if (!r.ok || !r.data) return;
+  const zone = encodeURIComponent(z);
+  const r = await call("GET", `/v1/zones/${zone}/status`);
+  if (!r.ok || !r.data || $("zone").value !== z) return;
   lastStatus = r.data; fillCard(r.data);
   const e = r.data.estimates || {};
   $("evidence").value = `as_of ${r.data.as_of}：grade ${fmt(r.data.grade)}，RTT ${est(e.rtt_ms)} ms，遺失 ${est(e.loss_rate)}，`
