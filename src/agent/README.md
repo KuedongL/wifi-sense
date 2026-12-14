@@ -30,6 +30,7 @@
 | `test_seed_breakdown.py` | 逐 seed 對照驗收：多 seed 分列、unknown、空資料、Wilson 重用、Markdown 與報告嵌入、預設合併口徑未改 |
 | `test_infra_sensitivity.py` | infra_error 敏感度對照驗收：兩種分母、Wilson 重用、預設口徑未改、舊紀錄安全處理、Markdown 與報告嵌入 |
 | `test_report_breakdown.py` | 報告整合與時長驗收：report.md 預設附分層／失敗原因／配對不適用／時長、`--no-breakdown`、舊 results 歸 not_recorded、mean/median/p95 算法、缺值壞值略過 |
+| `test_pipeline_csv.py` | 流水線 CSV 驗收：預設不產、`--breakdown-csv` 產出且內容同 `result_breakdown.to_csv`、每列含合成數字警語、dry-run 顯示、CSV 失敗停步回 41、續跑不覆寫 |
 | `test_design_check.py` | 設計檢查驗收：達標、未達標只警告不阻擋（結束代碼仍 0）、未啟用時輸出與指紋不變、dry-run 顯示、參數不合理在預檢擋下、報告附假設與警語 |
 | `test_formal_pipeline.py` | 流水線驗收：dry-run 不產檔、小矩陣端到端（真的啟動伺服器）與續跑不覆寫、稽核不完整停下、指紋不符拒絕、各步結束代碼 |
 | `experiment_design.py` | 實驗設計估算（**草稿**）：由目標 Wilson 95% 半寬與預期成功率反推每組回合數；由 seeds×reps×區域×任務×代理算總回合與推估時長；印 reps 對照表。不執行回合 |
@@ -178,6 +179,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | 2 執行 | 每個 seed 先做與 `--require-preflight` 相同的指紋比對，再跑 `run_experiment.run` | `seed<k>/results.jsonl`、`dbs/`、`logs/` | 20 |
 | 3 稽核 | `result_audit` 檢查完整性 | `audit.json`、`audit_summary.txt` | 30 不完整／31 檔案錯誤 |
 | 4 報告 | 每個 seed 用 checker 判分（`summarize`），再合併成 Wilson 區間表 | `seed<k>/summary.json`、`report.md` | 40 |
+| 5 CSV（opt-in） | 只有加 `--breakdown-csv` 才做：用 `result_breakdown.to_csv` 輸出分層／配對 | `breakdown.csv` | 41 |
 
 - 全部完成回 0；用法錯誤回 4。失敗時 stderr 會寫「流水線停在「某步驟」」並逐條列出原因，後面的步驟不做（例如稽核不完整就不產生報告）。
 - 輸出目錄已有結果時，沿用預檢的語意：沒加 `--resume` 就拒絕，而且什麼都不改；加了 `--resume` 則只補還沒完成的回合。`manifest`、`audit`、`report` 已存在時另存成 `.1`、`.2`…，不覆寫也不刪檔。例外是各 seed 的 `summary.json`，它沿用 `run_experiment summarize` 原本的行為，每次重新產生。
@@ -187,6 +189,13 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
   - 配對比較：目前只有一個代理，標「不適用」並寫明原因。
   - 時長統計。
   這些章節的標題都降一級，所以整份報告只有一個 H1。加 `--no-breakdown` 就恢復成原本的報告內容。舊的 results 沒有 `fault_types` 時，故障分層歸 `not_recorded`，不會中斷。
+- **分層／配對 CSV（opt-in，草稿）**：加 `--breakdown-csv` 才會在輸出目錄另外產出 `breakdown.csv`，預設不產，行為和原本相同。
+  - 內容直接用 `result_breakdown.breakdown` 加 `to_csv` 產生，和 `result_breakdown --csv` 同一套欄位與口徑，沒有另外重寫統計。
+  - 檔案用 UTF-8 BOM；每列 `note` 欄都註明草稿、合成數字不可當研究結果。
+  - 檔案已經存在（例如續跑）時，另存成 `breakdown.1.csv`，不覆寫。
+  - `--dry-run` 會在步驟清單多列一行「5. 分層／配對 CSV」，但不產生任何檔案。
+  - CSV 產出失敗時，流水線停在「CSV 匯出」步驟，**結束代碼 41**。這時 `report.md` 已經寫好、保留，不會刪。
+  - 和 `--no-breakdown` 互相獨立：可以只要 CSV、不在報告附章節。
 - **設計檢查（opt-in，草稿）**：加 `--target-half-width 0.1` 才啟用，預設不檢查，行為和原本完全相同。
   - 計算方式：用 `experiment_design.required_n`／`min_reps`，算出要讓每組（代理×任務）的 Wilson 95% 半寬不超過目標，需要多少回合（n）和 reps，再和本次計畫的 reps 比較。每組 n＝seeds × reps × 區域數。
   - 假設成功率用 `--assumed-rate`，預設 0.5，和 `experiment_design` 一樣，是最保守的值。這是輸入的假設，不是結果。
@@ -309,3 +318,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - 要不要採用 Holm，或改用其他方法（例如 Bonferroni 或 FDR），待組員與老師確認。
     - 校正範圍要用整份報告（目前：整體加各任務放在同一族），還是依任務分組，或只校正各任務、不含整體，待組員與老師確認。整體是各任務合併的結果，和各任務並不獨立，放在同一族會偏保守。
     - CSV 要不要加校正欄，待確認；目前不加。合成數字不可當研究結果。
+
+19. 流水線 CSV（`formal_pipeline --breakdown-csv`，草稿）：要不要改成預設產出、檔名 `breakdown.csv`，以及失敗時用新的結束代碼 41（目前這樣做，和「40 報告失敗」分開），待組員確認。合成數字不可當研究結果。

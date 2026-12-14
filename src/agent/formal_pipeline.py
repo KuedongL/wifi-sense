@@ -41,10 +41,12 @@ import run_experiment as rx  # noqa: E402
 
 EXIT_OK, EXIT_USAGE = 0, 4
 EXIT_PREFLIGHT, EXIT_RUN, EXIT_AUDIT_INCOMPLETE, EXIT_AUDIT_FILE, EXIT_REPORT = 10, 20, 30, 31, 40
+EXIT_CSV = 41   # opt-in --breakdown-csv 匯出失敗（report.md 已寫好）
 STEPS = ("預檢", "執行", "稽核", "報告")
 WARNING = pf.WARNING
 REPORT_NAME, AUDIT_JSON, AUDIT_TXT = "report.md", "audit.json", "audit_summary.txt"
 DESIGN_JSON = "design_check.json"
+BREAKDOWN_CSV = "breakdown.csv"
 DEFAULT_ASSUMED_RATE = 0.5   # 同 experiment_design --p 的預設（p=0.5 半寬最大，最保守）
 
 
@@ -104,7 +106,7 @@ def check_reserved(cfg: pf.PreflightConfig) -> list[str]:
     return [f"代理 {bad} 是預留給 LLM 的介面，尚未實作（目前規定先不做 LLM）；請用 rule_baseline"] if bad else []
 
 
-def describe_plan(cfg: pf.PreflightConfig) -> str:
+def describe_plan(cfg: pf.PreflightConfig, breakdown_csv: bool = False) -> str:
     c = pf.resolve(cfg)
     p = pf.plan(c)
     lines = [f"⚠️ {WARNING}",
@@ -116,6 +118,8 @@ def describe_plan(cfg: pf.PreflightConfig) -> str:
     lines += ["步驟：", f"  1. 預檢 → {c.out_dir / pf.MANIFEST_NAME}",
               "  2. 執行（每個 seed 先比對 manifest 指紋）→ seed<k>/results.jsonl",
               f"  3. 稽核 → {AUDIT_JSON}、{AUDIT_TXT}", f"  4. 報告 → {REPORT_NAME}（預設附分層與時長，--no-breakdown 可關）"]
+    if breakdown_csv:
+        lines.append(f"  5. 分層／配對 CSV（opt-in）→ {c.out_dir / BREAKDOWN_CSV}（已存在就另存 .1，不覆寫）")
     return "\n".join(lines)
 
 
@@ -166,10 +170,19 @@ def design_section(dc: dict) -> str:
     return "\n".join(lines)
 
 
+def _breakdown_result(out_dir: Path, seeds, agents) -> dict:
+    paths = [out_dir / f"seed{s}" / "summary.json" for s in seeds]
+    return rb.breakdown(paths, tuple(agents[:2]) if len(set(agents)) >= 2 else None)
+
+
+def breakdown_csv_text(out_dir: Path, seeds, agents) -> str:
+    """沿用 result_breakdown.to_csv（同一份分層／seed／infra 敏感度／配對結果），加 UTF-8 BOM 方便 Excel 開。"""
+    return "\ufeff" + rb.to_csv(_breakdown_result(out_dir, seeds, agents))
+
+
 def breakdown_section(out_dir: Path, seeds, agents) -> str:
     """把 result_breakdown 的結果接在報告後面（標題降一級）。單一代理時配對標「不適用」。"""
-    paths = [out_dir / f"seed{s}" / "summary.json" for s in seeds]
-    res = rb.breakdown(paths, tuple(agents[:2]) if len(set(agents)) >= 2 else None)
+    res = _breakdown_result(out_dir, seeds, agents)
     if len(set(agents)) < 2:
         res["pair_na"] = (f"本次只有 {len(set(agents))} 個代理（{', '.join(sorted(set(agents)))}），沒有可配對的對象；"
                           "配對比較要等 A1–A3 加入後才適用")
@@ -193,7 +206,7 @@ def build_report(out_dir: Path, manifest_path: Path, manifest: dict, audit: dict
 
 def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[str], None] = print,
              now=None, breakdown: bool = True, target_half_width: float | None = None,
-             assumed_rate: float = DEFAULT_ASSUMED_RATE) -> PipelineResult:
+             assumed_rate: float = DEFAULT_ASSUMED_RATE, breakdown_csv: bool = False) -> PipelineResult:
     outputs: dict[str, str] = {}
     errors = check_reserved(cfg)
     if cfg.snapshot is None or not (cfg.snapshot / "manifest.json").exists() \
@@ -218,7 +231,7 @@ def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[s
             return _fail(EXIT_PREFLIGHT, "預檢", [f"設計檢查參數不合理：{e}"], outputs)
         log("  " + describe_design_check(dc).replace("\n", "\n  "))
     if dry_run:
-        log(describe_plan(cfg))
+        log(describe_plan(cfg, breakdown_csv=breakdown_csv))
         log("--dry-run：只印計畫，沒有產生任何檔案。")
         return PipelineResult(EXIT_OK, None, [], outputs)
     try:
@@ -281,6 +294,13 @@ def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[s
     except Exception as e:  # noqa: BLE001
         return _fail(EXIT_REPORT, "報告", [f"{type(e).__name__}: {e}"], outputs)
     log(f"  報告：{outputs['report']}")
+    if breakdown_csv:   # opt-in；失敗就停在這一步，report.md 保留
+        try:
+            text = breakdown_csv_text(cfg.out_dir, cfg.seeds, _agents_for_runner(cfg.agents))
+            outputs["breakdown_csv"] = str(write_new(cfg.out_dir / BREAKDOWN_CSV, text))
+        except Exception as e:  # noqa: BLE001
+            return _fail(EXIT_CSV, "CSV 匯出", [f"{type(e).__name__}: {e}"], outputs)
+        log(f"  分層／配對 CSV：{outputs['breakdown_csv']}")
     return PipelineResult(EXIT_OK, None, [], outputs)
 
 
@@ -293,7 +313,7 @@ class _Parser(argparse.ArgumentParser):
 
 def main(argv: list[str] | None = None) -> int:
     ap = _Parser(description="正式實驗流水線（草稿；不呼叫 LLM）：預檢→執行→稽核→報告。"
-                             "結束代碼 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告")
+                             "結束代碼 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV 匯出")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--snapshot", required=True, type=Path)
     ap.add_argument("--seeds", required=True, help="逗號分隔，例如 0,1,2（正式值待確認）")
@@ -311,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="opt-in 設計檢查：目標 Wilson 95%% 半寬（例如 0.1）；預設不檢查。不足只警告，不阻擋")
     ap.add_argument("--assumed-rate", type=float, default=DEFAULT_ASSUMED_RATE,
                     help=f"設計檢查用的假設成功率（不是結果），預設 {DEFAULT_ASSUMED_RATE}（最保守）")
+    ap.add_argument("--breakdown-csv", action="store_true",
+                    help=f"opt-in：另在輸出目錄產出 {BREAKDOWN_CSV}（result_breakdown 的分層／配對 CSV）；預設不產")
     a = ap.parse_args(argv)
     try:
         seeds = tuple(int(x) for x in pf._csv(a.seeds))
@@ -320,7 +342,8 @@ def main(argv: list[str] | None = None) -> int:
                              agents=pf._csv(a.agents), tasks=pf._csv(a.tasks), faults=pf._csv(a.faults),
                              zones=pf._csv(a.zones) if a.zones else None, snapshot=a.snapshot, resume=a.resume)
     result = pipeline(cfg, dry_run=a.dry_run, breakdown=not a.no_breakdown,
-                      target_half_width=a.target_half_width, assumed_rate=a.assumed_rate)
+                      target_half_width=a.target_half_width, assumed_rate=a.assumed_rate,
+                      breakdown_csv=a.breakdown_csv)
     if result.ok:
         print(f"完成。⚠️ {WARNING}")
     else:
