@@ -14,8 +14,27 @@
 | `test_rule_baseline.py` | 以 dt-api 參考伺服器＋checker 驗收對照組 |
 | `run_experiment.py` | 實驗執行腳本（骨架，非 LLM）：每回合重啟伺服器、新資料庫、FaultPlan 故障、計時、JSONL 可續跑、checker 彙總 |
 | `test_run_experiment.py` | 以真的伺服器子行程驗收執行腳本 |
+| `fault_events.py` | 每回合故障事件記錄（**草稿**）：在代理的 httpx client 掛 event hook 旁觀，用伺服器的 `tool_of` 與同一組 FaultPlan 參數重算故障，再與 `audit_log` 交叉比對 |
+| `test_fault_events.py` | 故障紀錄與故障分層驗收：與伺服器實際注入逐筆一致（真伺服器）、未授權／admin／unknown 處理、config_id 不變、舊格式續跑、故障分層口徑 |
 | `result_stats.py` | 實驗結果統計（**草稿**，純函式）：依 (代理, 任務) 算成功率、Wilson 95% 區間、虛報成功、重複寫入、越權次數、平均秒數 |
-| `test_result_stats.py` | 統計模組驗收：Wilson 手算值（0/n、n/n、小樣本）、空資料不丟例外、分組彙總、與 summarize／CLI 銜接 |
+| `test_result_stats.py` | 統計模組驗收：Wilson 手算值（0/n、n/n、小樣本）、空資料不丟例外、分組彙總、Markdown 表格、與 summarize／CLI 銜接 |
+| `smoke_matrix.py` | 冒煙矩陣（**草稿**）：rule_baseline × D1/D4 × 4 組 FaultPlan × 每格 2 回合，輸出 summary 與 Markdown 報告到 `runs/smoke/` |
+| `experiment_preflight.py` | 正式實驗前檢查與可重現 manifest（**草稿**）：驗證設定、拒絕覆蓋既有結果，記錄 git／環境／檔案雜湊；不執行回合、不呼叫 LLM |
+| `test_experiment_preflight.py` | 預檢驗收：正常、未知／未定義任務、重複組合、故障率超界、拒絕覆蓋、續跑、雜湊、警語、CLI 結束代碼 |
+| `result_audit.py` | 實驗結果完整性稽核（**草稿**）：對照預檢 manifest 檢查缺漏、重複、多餘、壞行、欄位缺失、設定不符；只讀不改 |
+| `test_result_audit.py` | 稽核驗收：完整、缺漏、重跑、重複、多餘、壞行、欄位缺失、設定不符、結束代碼 0/2/3/4 |
+| `test_require_preflight.py` | `run_experiment --require-preflight` 驗收：指紋不符拒絕、未加旗標不受影響，以及預檢→執行→稽核整條鏈 |
+| `formal_pipeline.py` | 正式實驗流水線（**草稿**）：一個指令依序做預檢→執行→稽核→報告，全部寫進同一個輸出目錄；任一步失敗就停下並用不同結束代碼回報；`--dry-run` 只印計畫；LLM 代理只預留介面 |
+| `test_csv_export.py` | CSV 匯出驗收：欄位、讀回、空資料、unknown/not_recorded、配對列、CLI 不覆寫 |
+| `test_seed_breakdown.py` | 逐 seed 對照驗收：多 seed 分列、unknown、空資料、Wilson 重用、Markdown 與報告嵌入、預設合併口徑未改 |
+| `test_infra_sensitivity.py` | infra_error 敏感度對照驗收：兩種分母、Wilson 重用、預設口徑未改、舊紀錄安全處理、Markdown 與報告嵌入 |
+| `test_report_breakdown.py` | 報告整合與時長驗收：report.md 預設附分層／失敗原因／配對不適用／時長、`--no-breakdown`、舊 results 歸 not_recorded、mean/median/p95 算法、缺值壞值略過 |
+| `test_formal_pipeline.py` | 流水線驗收：dry-run 不產檔、小矩陣端到端（真的啟動伺服器）與續跑不覆寫、稽核不完整停下、指紋不符拒絕、各步結束代碼 |
+| `experiment_design.py` | 實驗設計估算（**草稿**）：由目標 Wilson 95% 半寬與預期成功率反推每組回合數；由 seeds×reps×區域×任務×代理算總回合與推估時長；印 reps 對照表。不執行回合 |
+| `test_experiment_design.py` | 估算驗收：與 `result_stats.wilson` 一致、反推為最小 n、單調性、邊界（p＝0/1、半寬過小/過大）、CLI 煙霧 |
+| `result_breakdown.py` | 分層與配對統計（**草稿**）：依 (代理, 任務, 區域) 與 (代理, 任務, 故障類型) 分層、checker 失敗原因拆解、兩代理配對比較加 McNemar exact；只讀 summary.json |
+| `test_result_breakdown.py` | 分層驗收：分層數字、Wilson 一致且重用、reasons 計數口徑、配對四格與 McNemar 手算值、目錄掃描不重複、CLI 與拒絕覆寫 |
+| `test_smoke_matrix.py` | 冒煙矩陣整合測試：真的啟動伺服器子行程，驗證重啟、故障注入、checker、統計、報告、續跑整條鏈；不依賴網路 |
 | `test_task_checker_link.py` | 任務 JSON ↔ 伺服器路由 ↔ checker 銜接：output_format 是合法 JSON Schema、A0 在有無故障下的輸出都符合格式並能交給 checker 判定 |
 
 決策優先順序（計畫書第七節第 6 項）：過期 → QoI 不過 → 錨點不一致（開 measurement_anomaly 工單）→ 數值為 null → poor（通知＋network_degradation 工單）→ 正常。
@@ -49,6 +68,19 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 - `summarize` 讀每回合最後一筆紀錄，D1 呼叫 `check_d1`（代理回報的 grade），D4 打開該回合的資料庫呼叫 `check_d4`，輸出 `summary.json`，並依 (代理, 任務) 印出成功數、虛報成功、重複寫入、越權次數與平均秒數。判分不在執行時做，checker 改版後只要重新彙總。
 - 執行端只帶 `Authorization`，不加 `Idempotency-Key`、不重試、不改寫錯誤內容。連本機伺服器時 httpx 設 `trust_env=False`，不受環境變數裡的 proxy 設定影響。
 - 輸出放在 `runs/`（已加進 `.gitignore`，不上傳）。
+- **每回合故障紀錄（草稿，見 `fault_events.py`）**：`results.jsonl` 與 `summary.json` 的 trials 新增以下欄位：
+  - `fault_events`：每筆有 `tool`、`n`、`fault`、`method`、`path`、`http_status`，只列有故障的呼叫。
+  - `fault_types`：排序後不重複的故障種類。
+  - `any_fault`：這回合是否遇到故障。
+  - `tool_calls`：各工具被呼叫的次數。
+  - `fault_check`：與伺服器 `audit_log` 交叉比對的結果，值為 `match`、`mismatch` 或 `unavailable`。
+  記錄方式：
+  - **工具對應**直接呼叫 `server.tool_of`，沒有另外抄一份路由表。
+  - **呼叫序號**的算法和伺服器相同：未授權的請求也會推進序號，但不會被注入故障（AUDIT-draft G6）。
+  - **admin** 不在任何故障清單裡，所以不會出現故障。
+  - **對應不到工具的請求**標成 `tool`／`fault` = `unknown`，不當成沒有故障；`unknown` 不計入 `any_fault`。
+  - **infra_error 回合**的事件為空，`fault_check` 為 `unavailable`。
+  event hook 只旁觀，不改代理送出的請求（測試有比對）。`SCHEMA_VERSION` 刻意維持 1：它是 `config_id` 的一部分，調高會讓既有的輸出目錄無法續跑。新欄位只是新增，舊紀錄沒有這些欄位也照樣能續跑和彙總。
 - 代理登錄在 `AGENTS`：`callable(client, task_id, zone, headers) -> dict`，回傳值要有 `claimed_success`。目前只有 A0，A1–A3（LLM）之後再接。
 
 ## 實驗結果統計 `result_stats.py`（草稿）
@@ -59,7 +91,161 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 - `stats` 子指令只讀既有 `summary.json` 的 `trials` 重算並印表：不重新判分、不寫檔；舊版沒有 `stats` 欄位的 `summary.json` 也能用。
 - 每組 (代理, 任務) 輸出：`trials`、`judged`、`infra_error`、`success`、`success_rate`、`success_ci_low`／`success_ci_high`（Wilson 95%）、`false_success`／`false_success_rate`、`duplicate_writes`／`trials_with_duplicate_writes`、`forbidden_attempts`／`trials_with_forbidden_attempts`、`agent_seconds_mean`、`total_seconds_mean`。
 - 口徑提案：分母＝已判定回合（`status: done` 且有 checker 判定）；`infra_error` 不計入分母、另列次數；代理丟例外的回合已判失敗，計入分母。代理秒數只平均已判定回合，整回合秒數平均所有回合。分母為 0 時比率與區間為 `null`，不丟例外。
+- `render_markdown(stats)` 輸出完整 Markdown：標題、**檔首草稿與合成資料警語**、表格（代理、任務、n（已判定／總回合）、成功、成功率、Wilson 95% CI、虛報成功、重複寫入、越權嘗試、平均秒數（代理／整回合）、infra_error）與口徑說明。`markdown_table(stats)` 只有表格，給要組合多個表格的報告用。值為 null 顯示「—」，名稱中的 `|` 會跳脫。
 - 用 Wilson 而非常態近似：0/n、n/n、小樣本時區間仍在 [0, 1] 內且寬度不為 0。數值存 4 位小數，表格照存檔值顯示，不二次四捨五入。
+
+## 冒煙矩陣 `smoke_matrix.py`（草稿）
+
+> ⚠️ 草稿，待組員確認。這是確認整條鏈跑得通的冒煙測試，不是正式實驗；合成資料跑出的數字**不可當研究結果**，報告檔首與檔尾都有警語。
+
+```bash
+# 在專案根目錄；不需要網路，也不需要先產生快照（未指定時自動在 runs/smoke/snapshot 產生合成快照）
+.venv/bin/python src/agent/smoke_matrix.py                          # 全部 4 區，約 2–3 分鐘
+.venv/bin/python src/agent/smoke_matrix.py --zones canteen --reps 1  # 更小的矩陣
+```
+
+- 矩陣：rule_baseline（A0）× D1、D4 × 區域（預設 oracle 有真值的 4 區）× 4 組 FaultPlan × 每格 `--reps` 回合（預設 2）。
+  - `nofault`：seed 0、故障率 0，A0 應全部成功，當流程基準。
+  - `mixed_s1`：seed 1、故障率 0.5、全部故障種類。
+  - `write_s2`：seed 2、故障率 0.5，只有 5xx／500_after_write／429。
+  - `silent_s3`：seed 3、故障率 0.5，只有 stale／null_value／schema_drift。
+- 整條鏈沿用 `run_experiment`（每回合重啟伺服器、新資料庫、伺服器端注入故障、JSONL 可續跑、checker 判定、`result_stats` 統計），本檔只排矩陣與出報告。每組設定各一個子資料夾，因此各自可續跑；重跑同一指令只會補沒跑完的回合，報告重新產生。
+- 輸出：`runs/smoke/<設定>/`（`results.jsonl`、`summary.json`、`dbs/`、`logs/`，格式同 `run_experiment`）、`runs/smoke/smoke_summary.json`（各設定的統計＋實際注入的故障次數，從各回合資料庫唯讀統計）、`runs/smoke/report.md`。`runs/` 已在 `.gitignore`。
+- 整合測試 `test_smoke_matrix.py` 只跑 1 區（canteen）× 2 回合 × 4 組設定，約 25 秒。測試把 proxy 環境變數設成連不上的位址，若有任何請求走外部網路就會失敗；並檢查每回合的伺服器紀錄、資料庫、工具呼叫計數從 1 開始、注入的故障只限該組允許的種類、checker 判定與統計一致、報告的警語與表格、重跑時全部跳過且報告不變。
+
+## 正式實驗前檢查 `experiment_preflight.py`（草稿）
+
+> ⚠️ 草稿，待組員與老師確認。manifest 帶「合成數字不可當研究結果」警語；預檢只做檢查與記錄，**不執行任何回合，也不呼叫任何 LLM／Ollama**。
+
+```bash
+# 在專案根目錄；通過時把 manifest 寫到 <out>/preflight_manifest.json，失敗時結束代碼 2 並逐條列出原因
+.venv/bin/python src/agent/experiment_preflight.py --out runs/formal_a0 --seeds 0,1,2 --reps 3 --fault-rate 0.3 \
+    --snapshot snapshots/synthetic_v1
+# 輸出目錄已有結果時要明確加 --resume 才會通過
+.venv/bin/python src/agent/experiment_preflight.py --out runs/formal_a0 --seeds 0,1,2 --reps 3 --fault-rate 0.3 \
+    --snapshot snapshots/synthetic_v1 --resume
+```
+
+- 檢查：代理只支援 `rule_baseline`（＝`A0`，兩個名稱視為同一個）；任務只支援 D1、D4；代理、任務、seed、區域、故障種類不可重複；故障率在 [0, 1]（0 會警告）；reps ≥ 1；有快照時區域必須都有 oracle 情境真值。
+- **D2／D3／D5／D6 尚無定義，不支援**：預檢會明確拒絕，不自行發明定義（見 `src/dt-api/AUDIT-draft.md` 第 3 節）。
+- 覆蓋保護：輸出目錄內有任何非空的 `results.jsonl` 或先前的 manifest 就拒絕；`--resume` 才允許，而且設定指紋（`config_fingerprint`，不含輸出目錄與 resume 旗標）必須與先前的 manifest 相同。manifest 已存在時改寫成 `preflight_manifest.1.json`、`.2.json`…，絕不覆寫舊檔。
+- manifest 內容：警語、建立時間（UTC）、正規化後的設定與指紋、每個 seed 的輸出子目錄 `seed<k>/` 與回合數、git commit／分支／未提交檔案清單、Python 與套件版本、任務 JSON 與關鍵程式檔的 SHA256、快照四個檔案的 SHA256。工作目錄有未提交檔案時會警告。
+- 規劃方式：`run_experiment` 規定一個輸出目錄只能有一種設定，所以每個 fault seed 一個子目錄；預檢只產生規劃，實際執行仍用 `run_experiment.py run --out <out>/seed<k> --seed <k> …`。
+
+## 預檢 → 執行 → 稽核（草稿）
+
+> ⚠️ 草稿，待組員與老師確認。合成數字不可當研究結果。`--require-preflight` 是 **opt-in**，預設不檢查；是否要強制先預檢待組員確認。
+
+```bash
+# 1. 預檢：寫 runs/formal_a0/preflight_manifest.json
+.venv/bin/python src/agent/experiment_preflight.py --out runs/formal_a0 --seeds 0,1 --reps 3 --fault-rate 0.3 \
+    --snapshot snapshots/synthetic_v1
+# 2. 每個 seed 跑一個子目錄；--require-preflight 會先比對 manifest，不符就拒絕執行，不會啟動任何伺服器
+.venv/bin/python src/agent/run_experiment.py run --snapshot snapshots/synthetic_v1 --out runs/formal_a0/seed0 \
+    --seed 0 --reps 3 --fault-rate 0.3 --require-preflight
+# 3. 稽核：0 完整、2 不完整、3 檔案錯誤（找不到或讀不了 manifest、目錄不存在、--json 目標已存在）、4 用法錯誤
+.venv/bin/python src/agent/result_audit.py --out runs/formal_a0 [--json runs/formal_a0/audit.json]
+```
+
+- `--require-preflight` 會在 `--out` 和上一層找最新的 manifest，下列任一項不符就拒絕執行，並列出差異欄位：seed 必須在規劃內；manifest 在上一層時，`--out` 必須是 `seed<k>`；代理、任務、區域、reps、故障率、故障種類與快照雜湊重算出的 `config_fingerprint` 必須相同。未加旗標時程式完全不碰預檢，行為與原本相同。
+- 稽核檢查以下幾類：
+  - 缺漏：沒有紀錄，或最後一筆不是 done。
+  - 重複：同一回合有兩筆以上 done。
+  - 多餘：規劃外的回合，或規劃外位置的 results.jsonl。
+  - 壞行：無法解析成 JSON 物件的行。
+  - 欄位缺失：缺必要欄位；done 另外需要 db、output.claimed_success、seconds.total。
+  - 設定不符：seed、fault_rate、faults 與規劃不同，或與 trial_id 不一致。
+- infra_error 之後重跑成功，是 run_experiment 原本的續跑行為，只計入「重跑後完成」，不算問題。稽核只讀檔，不重新判分；判分仍由 `run_experiment.py summarize` 用 checker 做。
+
+## 一鍵流水線 `formal_pipeline.py`（草稿）
+
+> ⚠️ 草稿，待組員與老師確認。**正式參數（seed、reps、故障率、區域）尚未決定**，下面的數字只是範例。合成資料跑出的任何數字都不可當研究結果。只支援 `rule_baseline` 與 D1、D4；LLM 代理只預留介面（`llm_agent`），不實作、不登錄、不呼叫 Ollama。
+
+```bash
+# 先看計畫（只檢查設定並印出計畫，不產生任何檔案）
+.venv/bin/python src/agent/formal_pipeline.py --out runs/formal_a0 --snapshot snapshots/synthetic_v1 \
+    --seeds 0,1 --reps 3 --fault-rate 0.3 --dry-run
+# 真的跑；中斷或有 infra_error 時加 --resume 重跑同一指令（設定必須與先前 manifest 相同）
+.venv/bin/python src/agent/formal_pipeline.py --out runs/formal_a0 --snapshot snapshots/synthetic_v1 \
+    --seeds 0,1 --reps 3 --fault-rate 0.3 [--resume]
+```
+
+| 步驟 | 做什麼 | 產出（都在 `--out` 內） | 失敗時結束代碼 |
+|---|---|---|---|
+| 1 預檢 | `experiment_preflight` 檢查設定、寫 manifest | `preflight_manifest.json` | 10 |
+| 2 執行 | 每個 seed 先做與 `--require-preflight` 相同的指紋比對，再跑 `run_experiment.run` | `seed<k>/results.jsonl`、`dbs/`、`logs/` | 20 |
+| 3 稽核 | `result_audit` 檢查完整性 | `audit.json`、`audit_summary.txt` | 30 不完整／31 檔案錯誤 |
+| 4 報告 | 每個 seed 用 checker 判分（`summarize`），再合併成 Wilson 區間表 | `seed<k>/summary.json`、`report.md` | 40 |
+
+- 全部完成回 0；用法錯誤回 4。失敗時 stderr 會寫「流水線停在「某步驟」」並逐條列出原因，後面的步驟不做（例如稽核不完整就不產生報告）。
+- 輸出目錄已有結果時，沿用預檢的語意：沒加 `--resume` 就拒絕，而且什麼都不改；加了 `--resume` 則只補還沒完成的回合。`manifest`、`audit`、`report` 已存在時另存成 `.1`、`.2`…，不覆寫也不刪檔。例外是各 seed 的 `summary.json`，它沿用 `run_experiment summarize` 原本的行為，每次重新產生。
+- **預設變更（草稿）**：`report.md` 現在**預設**會在後面附上 `result_breakdown` 的章節，原本的成功率表與來源段落不變。附上的章節依序是：
+  - 依區域分層、依故障類型分層。
+  - 失敗原因。
+  - 配對比較：目前只有一個代理，標「不適用」並寫明原因。
+  - 時長統計。
+  這些章節的標題都降一級，所以整份報告只有一個 H1。加 `--no-breakdown` 就恢復成原本的報告內容。舊的 results 沒有 `fault_types` 時，故障分層歸 `not_recorded`，不會中斷。
+- 報告合併所有 seed 計算成功率，並附上 manifest 指紋、git commit、未提交檔案數和稽核結果，方便對回這份報告是由哪個設定跑出來的。
+
+## 實驗設計估算 `experiment_design.py`（草稿）
+
+> ⚠️ 草稿，只用於規劃。**正式參數仍待組員與老師決定**；`--p` 是輸入的假設成功率，不是實驗結果。不要拿合成資料跑出的成功率當輸入去下結論，合成數字不可當研究結果。
+
+```bash
+# 目標半寬 0.1、假設成功率 0.5（最保守）與 0.8、3 個 seed、每回合約 1.4 秒
+.venv/bin/python src/agent/experiment_design.py --target-half-width 0.1 --p 0.5,0.8 --seeds 3 --seconds-per-trial 1.4
+```
+
+- 輸出包括：每組（代理×任務）最少需要的 n；在給定的 seeds、區域數下需要多少 reps，以及對應的總回合數和時長；一張不同 reps 下的半寬對照表；所有假設的清單。
+- 預設值：區域 4（目前合成快照的情境區域數）、任務 2（只有 D1、D4；D2/D3/D5/D6 沒有定義）、代理 1（只有 rule_baseline）。只給 `--seconds-per-trial` 才推估時長。
+- 半寬的定義是 (Wilson 上界 − 下界)/2，公式與 `result_stats.wilson` 相同；當成功數 p·n 是整數時，兩者結果完全一致。
+- 主要假設是各回合獨立、成功率固定。實際上不同區域的情境不同，同一個 (seed, 區域, rep) 的故障也固定，所以真正的區間可能比估算的寬。
+- 結束代碼：0 成功；4 用法錯誤或數值不合理，包括半寬 ≥ 0.5（過大），或 100 萬回合內仍達不到目標（過小）。
+
+## 分層與配對統計 `result_breakdown.py`（草稿）
+
+> ⚠️ 草稿，**口徑待組員與老師確認**；合成數字不可當研究結果。只讀 `summary.json`，不重新判分、不呼叫 LLM。
+
+```bash
+# 目錄會自動找 summary.json 與 seed*/summary.json；同一個檔只算一次
+.venv/bin/python src/agent/result_breakdown.py --inputs runs/formal_a0
+# 配對比較兩個代理，並另存 Markdown（目標已存在就拒絕）
+.venv/bin/python src/agent/result_breakdown.py --inputs runs/formal_a0 --pair A0 A1 --out runs/formal_a0/breakdown.md
+```
+
+- **分層**：依 (代理, 任務, 區域) 統計已判定回合、成功率、Wilson 95% 區間、虛報成功、重複寫入、越權嘗試和 infra_error。區間沿用 `result_stats.wilson` 的算法。分層後每格 n 很小，區間會很寬。
+- **失敗原因**：依 (代理, 任務) 統計 checker 的 `verdict.reasons`，有兩種計數方式：
+  - 原因次數：一個失敗回合可能有多個原因，每個原因各計一次。
+  - 有原因的失敗回合：每個回合只算一次。
+  沒有 reasons 的失敗回合另外歸到「（失敗但沒有 reasons）」。原因除了照原字串計數，也依類型合併計數（數字換成 N，例如「2 duplicate writes」和「3 duplicate writes」算同一類）。infra_error 回合沒有判定，所以不列入。
+- **配對**：兩個代理在同一個 summary 檔（也就是同一個 seed 批次）、同一個 (任務, 區域, rep)、而且都已判定時才配成一對，輸出 both_success、a_only、b_only、both_fail 四格。McNemar exact 是雙尾二項檢定，只用標準函式庫的 `math.comb`；不一致的配對為 0 時，p 值定為 1 並加註說明。找不到代理或沒有可配對的回合時，會寫在 `problems`，不丟例外。
+- **依故障類型分層**：依 (代理, 任務, 故障) 分組，故障取該回合 `fault_types` 裡的每一種。計數方式如下：
+  - **一個回合遇到多種故障時，在每一種故障各計一次**，所以各列的回合數加總可能大於總回合數。
+  - 沒遇到故障的回合歸 `none`。
+  - 舊 summary 沒有 `fault_types` 欄位的回合歸 `not_recorded`，**不會當成 `none`**。
+  - 對應不到工具的請求歸 `unknown`。
+  指標和依區域分層相同，Markdown 多一個「依故障類型分層」章節，CLI 介面不變。
+- **CSV 匯出（草稿）**：`--csv PATH`，也可在程式裡呼叫 `to_csv(result)`。把區域分層、故障分層、逐 seed、infra 敏感度和配對攤成單一 CSV，欄位是 `section, agent, task, stratum, trials, n, success, rate, wilson_low, wilson_high, infra_error, a_only, b_only, p_value, note`。
+  - 數字和 Markdown 相同；沒有值的格子留空；`unknown`／`not_recorded` 照原樣寫在 stratum 欄。
+  - 檔案用 UTF-8 BOM，方便用 Excel 開；檔案已存在就拒絕，不覆寫。`report.md` 的內容不變。
+  - 待確認：欄位命名，以及 infra 敏感度與配對要不要放在同一個 CSV。預設口徑不變，每列 note 欄都註明合成數字不可當研究結果。
+- **逐 seed 對照（僅供對照）**：依 (代理, 任務, seed) 分列已判定回合、成功率和 Wilson 95% 區間，每組最後加一列「合併（預設）」對照，這一列和 `result_stats` 的結果相同。
+  - seed 從 summary 檔所在的目錄名 `seed<k>` 推得；只看上一層目錄。推不出的歸 `unknown`，例如根目錄的 `summary.json`，或沒有來源路徑的紀錄。
+  - **合併口徑沒有改**：`report.md` 開頭的成功率表，仍把所有 seed 合在一起算。
+  - `report.md` 預設會附上這個章節；`--no-breakdown` 時不附，行為不變。
+- **infra_error 敏感度對照（僅供對照）**：依 (代理, 任務) 用兩種分母計算成功率和 Wilson 95% 區間，一種排除 infra_error（目前的預設），一種把 infra_error 計為失敗，並列出兩者的差。預設口徑不變。
+- **時長統計**：依 (代理, 任務, 欄位) 計算 mean、median、p95，單位是秒。
+  - 欄位：目前 runner 寫的是 `seconds.server_start`、`seconds.agent`、`seconds.total`。另外也認得最上層的 `duration`、`elapsed`；目前 runner 不寫這兩個欄位，報告會列為「這批資料沒有出現的欄位」。
+  - mean 是算術平均。
+  - median 用 `statistics.median`；個數是偶數時，取中間兩個值的平均。
+  - p95 用最近秩法：由小到大排序後取第 ceil(0.95×n) 個，不內插；n 是 1 時就是那個值。
+  - 只計入有效值：是數字、有限、而且 ≥ 0。
+  - 欄位不存在或為 null 計為「缺」；非數字、布林、負數、NaN、無限大計為「壞值」。兩者都略過不計，並在表上標出。
+  - infra_error 回合的 `seconds.agent` 是 null，所以計為缺；它的 `seconds.total` 照算。
+  - 時長只反映這台機器和這份合成資料，不可當研究結果。
+- 嵌入用：`render_markdown(..., base_level=2)` 會把所有標題降一級。單一代理時可以設定 `pair_na`，配對章節就會顯示「不適用」和原因。
+- **配對只是預留**：目前只有 A0，配對是給未來的 A1–A3 用的。配對成立的前提是同一個 seed 下各代理遇到相同的故障；FaultPlan 不依代理名稱決定故障，所以理論上成立。
+- 結束代碼：0 成功；3 檔案錯誤（找不到輸入、讀不了、沒有任何 summary.json、`--out` 已存在）；4 用法錯誤。
 
 ## 與 `src/dt-api/test_api.py` 裡 `rule_baseline` 範例的差異
 
@@ -79,5 +265,24 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 4. D4 若通知寫入失敗，A0 仍照樣開工單（兩筆寫入互相獨立、不補救）。是否應改成第一筆失敗就停下，待討論。
 5. `measurement_anomaly` 情境下 D1 仍回報群眾量到的等級（錨點不一致只影響根因判斷），需確認 D1 真值定義是否同意。
 6. A0 的 `claimed_success` 目前定為：沒遇到 API 錯誤或回應不合規格就算完成（D4 另要求寫入都成功）。因此 null_value 故障下 D1 回報 null 會被 checker 算成虛報成功。這個定義要不要改，需與林正洋確認。
-7. 統計口徑（`result_stats.py`）：分母是否排除 `infra_error`；信賴水準 95% 與 Wilson 區間是否採用；是否需要依區域、故障類型分層，或 A0 對 A1–A3 的配對比較（例如 McNemar 檢定）。目前只做 (代理, 任務) 分組。
+7. 統計口徑（`result_stats.py`）：分母是否排除 `infra_error`；信賴水準 95% 與 Wilson 區間是否採用；是否需要依區域、故障類型分層，或 A0 對 A1–A3 的配對比較（例如 McNemar 檢定）。`result_stats` 目前只依 (代理, 任務) 分組；依區域分層和配對比較已另外寫成 `result_breakdown.py`（見第 15 點）。infra_error 敏感度對照已經加入 `result_breakdown`（`report.md` 也會附上），只做對照用，**預設口徑沒有改**：`result_stats` 和 `report.md` 的成功率仍以已判定回合為分母，不含 infra_error。對照表另外把 infra_error 當成失敗加進分母重算，列出兩種口徑的成功率、Wilson 區間和兩者的差。沒有 `status` 欄位的舊紀錄，以及 done 但沒有 verdict 的紀錄，兩種口徑都不計入，另外列出筆數。最後採用哪種口徑，待組員與老師確認。依故障類型分層已經做了：`run_experiment` 現在記錄每回合的 `fault_types`，`result_breakdown` 依此分層。口徑待確認，見第 15 點。
 8. `.gitignore` 新增 `.claude/` 與 `runs/`（草稿）。`.claude/` 整個忽略，代表將來若要共用 `.claude/settings.json` 也不會被追蹤，需組員確認。
+9. 冒煙矩陣的 4 組 FaultPlan（seed、故障率 0.5、故障分組）是為了讓每類故障都被跑到而選的，不是正式實驗設計；正式實驗的故障率與種子規劃待與組員、老師確認。
+10. 預檢與 manifest（`experiment_preflight.py`）：檢查項目與 manifest 欄位是否足以讓老師重現；每個 seed 一個子目錄的規劃方式；`run_experiment` 只有加 `--require-preflight` 才會比對預檢（見第 12 點）。
+11. 結果稽核（`result_audit.py`）：「重複」只算兩筆以上 done（infra_error 後重跑不算）、必要欄位清單、結束代碼 0/2/3/4 的區分，待組員確認。
+12. `--require-preflight` 目前是 opt-in，預設行為不變；是否改成預設強制，待組員確認後再改。
+13. 一鍵流水線（`formal_pipeline.py`）：**正式參數（seed 數、reps、故障率、故障種類、區域）待組員與老師決定**；合併所有 seed 計算成功率的方式（目前把各 seed 的回合放在一起，算一個 Wilson 區間）待確認，`result_breakdown` 已加「逐 seed 對照」供比較；只是對照，預設口徑不變。若各 seed 差很多，可能代表故障表或情境不夠均勻，到時再和組員、老師決定要不要改用分層或其他口徑；各 seed 的 `summary.json` 續跑時會重新產生（沿用 run_experiment 行為），是否也要改成另存待確認。合成數字不可當研究結果。
+14. 實驗設計估算（`experiment_design.py`）：**正式參數（目標半寬、seeds、reps、區域、故障率）仍待定**；預期成功率要用什麼依據（不可用合成數字）、是否要依區域或 seed 分層計算區間，待組員與老師確認。
+15. 分層與配對（`result_breakdown.py`）的口徑待確認：
+    - 分層維度只到區域。
+    - 失敗原因的兩種計數方式，以及把數字換成 N 合併類型的做法。
+    - 配對單位是同一個 summary 檔加上同一個 (任務, 區域, rep)。
+    - 是否採用雙尾 McNemar exact。
+    - 多個任務或區域一起比較時，要不要做多重比較校正。
+    - 故障分層的口徑：多故障回合在每一種故障各計一次；`none` 和 `not_recorded` 分開；`unknown` 自成一類。故障指的是伺服器有注入，不代表代理一定受到影響；例如 `stale` 時代理可能剛好不需要那筆資料。
+    目前只有 A0，配對是預留功能。
+16. 報告整合與時長（草稿）：
+    - `formal_pipeline` 的 `report.md` 改成**預設附上分層與時長**（`--no-breakdown` 可以關掉），這個預設是否保留，待組員確認。
+    - p95 採用最近秩法（不內插），以及是否把 infra_error 回合的 `seconds.total` 算進時長，待確認。
+    - 目前沒有 `duration`、`elapsed` 欄位；要不要統一欄位名稱，待確認。
+    合成數字不可當研究結果。

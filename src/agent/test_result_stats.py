@@ -230,3 +230,60 @@ def test_old_summary_without_stats_block_still_works(tmp_path, capsys):
     (tmp_path / "summary.json").write_text(json.dumps(old), encoding="utf-8")
     rx.main(["stats", "--out", str(tmp_path)])
     assert "A0\tD1\t0/1\t0.0000\t[0.0000, 0.7935]" in capsys.readouterr().out
+
+
+# ── Markdown 報告 ─────────────────────────────────────────────────────────────
+
+def md_rows(md: str) -> list[list[str]]:
+    """取出表格資料列（略過表頭與分隔列），每列切成儲存格。"""
+    rows = [ln for ln in md.splitlines() if ln.startswith("| ")]
+    return [[c.strip() for c in ln.strip("|").split(" | ")] for ln in rows[1:]]
+
+
+def test_markdown_starts_with_draft_and_synthetic_warning():
+    md = rs.render_markdown(rs.build_stats([trial("A0", "D1")]))
+    lines = md.splitlines()
+    assert lines[0].startswith("# ") and "草稿" in lines[0]
+    assert lines[1] == "" and lines[2].startswith("> ⚠️")                # 標題後第一段就是警語
+    assert "草稿" in lines[2] and "合成資料" in lines[2] and "不可當研究結果" in lines[2]
+    assert md.index("> ⚠️") < md.index("| 代理")                         # 警語在表格之前
+
+
+def test_markdown_table_columns_and_values():
+    rows = [trial("A0", "D1", True, agent_s=1.0, total_s=3.0),
+            trial("A0", "D1", False, false_success=True, agent_s=3.0, total_s=5.0),
+            trial("A0", "D1", status="infra_error", total_s=7.0),
+            trial("A1", "D4", False, dup=2, forbidden=1, agent_s=2.0, total_s=4.0)]
+    md = rs.render_markdown(rs.build_stats(rows))
+    header = next(ln for ln in md.splitlines() if ln.startswith("| 代理"))
+    for col in ("代理", "任務", "n（已判定／總回合）", "成功率", "Wilson 95% CI", "虛報成功",
+                "重複寫入", "越權嘗試", "平均秒數（代理）", "平均秒數（整回合）", "infra_error"):
+        assert col in header, col
+    lo, hi = rs.wilson(1, 2)
+    assert md_rows(md) == [
+        ["A0", "D1", "2／3", "1", "0.5000", f"[{lo:.4f}, {hi:.4f}]", "1", "0", "0", "2.0000", "5.0000", "1"],
+        ["A1", "D4", "1／1", "0", "0.0000", "[0.0000, 0.7935]", "0", "2", "1", "2.0000", "4.0000", "0"],
+    ]
+    # 每列欄數都與表頭相同，Markdown 才不會破版
+    n_cols = header.count("|") - 1
+    assert all(ln.count("|") - 1 == n_cols for ln in md.splitlines() if ln.startswith("|"))
+
+
+def test_markdown_empty_and_null_cells():
+    md = rs.render_markdown(rs.build_stats([]))
+    assert "（沒有任何回合）" in md and "不可當研究結果" in md and "| 代理" not in md
+    md = rs.render_markdown(rs.build_stats([trial("A0", "D1", status="infra_error")]))
+    (row,) = md_rows(md)
+    assert row == ["A0", "D1", "0／1", "0", "—", "—", "0", "0", "0", "—", "3.0000", "1"]
+
+
+def test_markdown_escapes_pipes_in_names():
+    md = rs.markdown_table(rs.build_stats([trial("A|x", "D1")]))
+    assert "A\\|x" in md
+    header, sep, row = md.splitlines()
+    assert row.count(" | ") == header.count(" | ")
+
+
+def test_markdown_table_alone_has_no_title_or_warning():
+    md = rs.markdown_table(rs.build_stats([trial("A0", "D1")]))
+    assert not md.startswith("#") and "⚠️" not in md and md.startswith("| 代理")

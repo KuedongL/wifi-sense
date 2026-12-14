@@ -48,7 +48,8 @@ TASKS_DIR = HERE / "tasks"
 DEV_TOKEN = "agent-dev"           # 與 server.DEV_TOKEN 相同；測試檢查兩邊一致
 FAULTS = ("5xx", "500_after_write", "429", "schema_drift", "stale", "null_value")   # 同 chaos.FAULTS
 RESULTS = "results.jsonl"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 1   # 刻意不因新增故障欄位而調高：config_id 含此值，調高會讓既有輸出目錄無法續跑
+FAULT_FIELDS = ("fault_events", "fault_types", "any_fault", "tool_calls", "fault_check")   # 新增欄位；舊紀錄沒有
 
 
 # ── 代理登錄表 ────────────────────────────────────────────────────────────────
@@ -197,7 +198,8 @@ def server(cfg: Config, trial: Trial, db: Path, log: Path, timeout: float = 60.0
     """啟動一個全新的伺服器行程；離開時一定關掉。回傳 base_url。"""
     import httpx
     port = free_port()
-    cmd = [sys.executable, "server.py", "--snapshot", cfg.snapshot, "--t0", cfg.t0, "--db", str(db),
+    # 子行程的工作目錄是 src/dt-api：路徑一律轉成絕對路徑，--out 給相對路徑時才開得到資料庫
+    cmd = [sys.executable, "server.py", "--snapshot", cfg.snapshot, "--t0", cfg.t0, "--db", str(db.resolve()),
            "--port", str(port), "--seed", str(cfg.seed), "--task", trial.fault_task,
            "--rep", str(trial.rep), "--fault-rate", repr(cfg.fault_rate), "--faults", ",".join(cfg.faults)]
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -233,6 +235,9 @@ def server(cfg: Config, trial: Trial, db: Path, log: Path, timeout: float = 60.0
 
 def run_trial(cfg: Config, trial: Trial, out_dir: Path, agent_timeout: float = 120.0) -> dict:
     import httpx
+    import fault_events
+    # 只旁觀：event hook 不改請求內容，代理行為不變（見 fault_events.py）
+    recorder = fault_events.FaultRecorder(cfg.seed, trial.fault_task, trial.rep, cfg.fault_rate, cfg.faults)
     db = fresh_path(out_dir / "dbs", trial.trial_id, ".sqlite")
     log = db.parent.parent / "logs" / (db.stem + ".log")
     rec = {"schema": SCHEMA_VERSION, "config_id": cfg.config_id(), "trial_id": trial.trial_id,
@@ -246,7 +251,8 @@ def run_trial(cfg: Config, trial: Trial, out_dir: Path, agent_timeout: float = 1
             t_ready = time.perf_counter()
             headers = {"Authorization": f"Bearer {DEV_TOKEN}"}
             # trust_env=False：連本機伺服器，不讓環境變數裡的 proxy 設定介入
-            with httpx.Client(base_url=base, timeout=agent_timeout, trust_env=False) as client:
+            with httpx.Client(base_url=base, timeout=agent_timeout, trust_env=False,
+                              event_hooks=recorder.hooks()) as client:
                 try:
                     output = AGENTS[trial.agent](client, trial.task, trial.zone, headers)
                     rec.update(status="done", output=output)
@@ -257,6 +263,10 @@ def run_trial(cfg: Config, trial: Trial, out_dir: Path, agent_timeout: float = 1
     except ServerError as e:
         rec.update(status="infra_error", error=str(e))
     t_end = time.perf_counter()
+    # 故障紀錄：伺服器已關閉，audit_log 已寫完；infra_error 時代理沒有發出任何請求，事件為空
+    rec.update(recorder.summary())
+    rec["fault_check"] = (fault_events.cross_check(rec, db) if rec["status"] == "done"
+                          else {"status": "unavailable", "error": "伺服器未就緒，代理未執行"})
     rec["seconds"] = {
         "server_start": None if t_ready is None else round(t_ready - t_start, 4),
         "agent": None if t_agent_end is None else round(t_agent_end - t_ready, 4),
@@ -328,6 +338,7 @@ def summarize(out_dir: Path) -> dict:
     for tid, rec in sorted(latest.items()):
         row = {"trial_id": tid, "agent": rec["agent"], "task": rec["task"], "zone": rec["zone"],
                "rep": rec["rep"], "status": rec["status"], "seconds": rec["seconds"]}
+        row.update({k: rec[k] for k in FAULT_FIELDS if k in rec})   # 舊紀錄沒有這些欄位就不帶
         if rec["status"] == "done":
             row["verdict"] = judge(rec, out_dir)
         per_trial.append(row)
@@ -383,6 +394,9 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--fault-rate", type=float, default=0.0)
     r.add_argument("--faults", default=",".join(FAULTS))
     r.add_argument("--no-summary", action="store_true", help="跑完不自動彙總")
+    r.add_argument("--require-preflight", action="store_true",
+                   help="（草稿，opt-in）要求 --out 或其上一層有 experiment_preflight 的 manifest，"
+                        "且 config_fingerprint 與本次設定相符，否則拒絕執行；預設不檢查")
     s = sub.add_parser("summarize", help="用 checker 判定所有已完成回合並彙總")
     s.add_argument("--out", required=True, type=Path)
     st = sub.add_parser("stats", help="只讀既有 summary.json 重算統計（不重新判分、不寫檔）")
@@ -399,6 +413,16 @@ def main(argv: list[str] | None = None) -> None:
         if bad:
             raise SystemExit(f"找不到任務定義：{bad}")
         zones = a.zones.split(",") if a.zones else default_zones(a.snapshot)
+        if a.require_preflight:   # opt-in；未加旗標時完全不碰預檢（是否強制預檢待組員確認）
+            import experiment_preflight as pf
+            try:
+                path = pf.verify_run(a.out, snapshot=a.snapshot, agents=agents, tasks=tasks, zones=zones,
+                                     reps=a.reps, seed=a.seed, fault_rate=a.fault_rate,
+                                     faults=tuple(a.faults.split(",")))
+            except pf.PreflightError as e:
+                raise SystemExit("--require-preflight：與預檢 manifest 不符，拒絕執行：\n"
+                                 + "\n".join(f"  - {m}" for m in e.errors))
+            print(f"預檢 manifest 相符：{path}")
         counts = run(cfg, plan_trials(agents, tasks, zones, a.reps), a.out)
         print(f"完成：{counts}")
         if counts["infra_error"]:

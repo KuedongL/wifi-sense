@@ -141,3 +141,53 @@ def format_table(stats: dict) -> str:
         lines.append("（沒有任何回合）")
     lines.append(f"⚠️ {stats.get('note', DRAFT_NOTE)}")
     return "\n".join(lines)
+
+
+# ── Markdown 報告 ─────────────────────────────────────────────────────────────
+
+MD_WARNING = ("> ⚠️ **草稿，待組員與老師確認。** 合成資料只驗證程式流通，"
+              "以下任何數字都**不可當研究結果**寫進論文或報告。")
+
+MD_COLUMNS = ("代理", "任務", "n（已判定／總回合）", "成功", "成功率", "Wilson 95% CI",
+              "虛報成功", "重複寫入", "越權嘗試", "平均秒數（代理）", "平均秒數（整回合）", "infra_error")
+
+
+def _md_cell(x) -> str:
+    """表格儲存格：None 顯示為「—」，跳脫 |，避免換行破壞表格。"""
+    if x is None:
+        return "—"
+    text = _fmt(x) if isinstance(x, float) else str(x)
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def markdown_table(stats: dict) -> str:
+    """只有表格（不含標題與警語），給需要組合多個表格的報告用。沒有資料時回一行說明。"""
+    groups = stats.get("groups") or []
+    if not groups:
+        return "（沒有任何回合）"
+    pct = int(round(stats.get("confidence_level", LEVEL) * 100))
+    cols = [c.replace("95%", f"{pct}%") for c in MD_COLUMNS]
+    lines = ["| " + " | ".join(cols) + " |", "|" + "|".join(["---"] * 2 + ["---:"] * (len(cols) - 2)) + "|"]
+    for g in groups:
+        ci = (None if g["success_ci_low"] is None
+              else f"[{g['success_ci_low']:.4f}, {g['success_ci_high']:.4f}]")
+        lines.append("| " + " | ".join(_md_cell(v) for v in (
+            g["agent"], g["task"], f"{g['judged']}／{g['trials']}", g["success"], g["success_rate"], ci,
+            g["false_success"], g["duplicate_writes"], g["forbidden_attempts"],
+            g["agent_seconds_mean"], g["total_seconds_mean"], g["infra_error"])) + " |")
+    return "\n".join(lines)
+
+
+def render_markdown(stats: dict, title: str = "實驗結果彙總（草稿）") -> str:
+    """完整 Markdown：標題、檔首警語、表格、口徑說明。stats 是 build_stats() 的輸出；空的也可以。"""
+    pct = int(round(stats.get("confidence_level", LEVEL) * 100))
+    return "\n".join([
+        f"# {title}", "", MD_WARNING, "",
+        markdown_table(stats), "",
+        "口徑（草稿）：",
+        f"- n 的分母：{stats.get('denominator', '已判定回合')}。",
+        f"- 成功率的 {pct}% 信賴區間用 Wilson score interval；n＝0 時顯示「—」。",
+        "- 虛報成功：checker 判失敗但代理自稱成功。重複寫入、越權嘗試為總次數。",
+        "- 平均秒數（代理）只算已判定回合；平均秒數（整回合）含伺服器啟動，算所有回合。",
+        "",
+    ])

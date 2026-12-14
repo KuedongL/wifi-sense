@@ -164,6 +164,17 @@ def test_infra_error_is_recorded_then_retried_on_new_db(snap, tmp_path, monkeypa
     assert g["trials"] == g["judged"] == 1
 
 
+def test_relative_out_dir_works(snap, tmp_path, monkeypatch):
+    """回歸：--out 給相對路徑（例如 runs/x）時，伺服器子行程（工作目錄在 src/dt-api）也要開得到資料庫。"""
+    monkeypatch.chdir(tmp_path)
+    out = Path("runs") / "rel"
+    counts = rx.run(cfg(snap), [rx.Trial("A0", "D1", "canteen", 0)], out, QUIET)
+    assert counts == {"done": 1, "infra_error": 0, "skipped": 0}
+    rec = done_records(out)["A0.D1.canteen.r0"]
+    assert (tmp_path / out / rec["db"]).exists()
+    assert rx.summarize(out)["trials"][0]["verdict"]["success"]
+
+
 def test_mixed_config_is_refused(snap, tmp_path):
     rx.run(cfg(snap), [rx.Trial("A0", "D1", "canteen", 0)], tmp_path, QUIET)
     with pytest.raises(SystemExit):
