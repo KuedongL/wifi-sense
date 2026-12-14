@@ -23,6 +23,7 @@
 | `experiment_preflight.py` | 正式實驗前檢查與可重現 manifest（**草稿**）：驗證設定、拒絕覆蓋既有結果，記錄 git／環境／檔案雜湊；不執行回合、不呼叫 LLM |
 | `test_experiment_preflight.py` | 預檢驗收：正常、未知／未定義任務、重複組合、故障率超界、拒絕覆蓋、續跑、雜湊、警語、CLI 結束代碼 |
 | `result_audit.py` | 實驗結果完整性稽核（**草稿**）：對照預檢 manifest 檢查缺漏、重複、多餘、壞行、欄位缺失、設定不符；只讀不改 |
+| `test_result_audit_cli.py` | 稽核 CLI 補齊驗收：檔案模式與目錄模式結果一致、六類問題計數與明細、未給的 seed 算缺漏、規劃外 seed 算多餘、`--report`／`--json` 不覆寫、缺檔與壞 manifest 回 3、不完整回 2、用法錯誤回 4、直接以腳本執行 |
 | `test_result_audit.py` | 稽核驗收：完整、缺漏、重跑、重複、多餘、壞行、欄位缺失、設定不符、結束代碼 0/2/3/4 |
 | `test_require_preflight.py` | `run_experiment --require-preflight` 驗收：指紋不符拒絕、未加旗標不受影響，以及預檢→執行→稽核整條鏈 |
 | `formal_pipeline.py` | 正式實驗流水線（**草稿**）：一個指令依序做預檢→執行→稽核→報告，全部寫進同一個輸出目錄；任一步失敗就停下並用不同結束代碼回報；`--dry-run` 只印計畫；LLM 代理只預留介面 |
@@ -160,6 +161,9 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     --seed 0 --reps 3 --fault-rate 0.3 --require-preflight
 # 3. 稽核：0 完整、2 不完整、3 檔案錯誤（找不到或讀不了 manifest、目錄不存在、--json 目標已存在）、4 用法錯誤
 .venv/bin/python src/agent/result_audit.py --out runs/formal_a0 [--json runs/formal_a0/audit.json]
+# 3'. 檔案模式（草稿）：直接指定 manifest 與 results.jsonl；--report 另存文字摘要（不覆寫）
+.venv/bin/python src/agent/result_audit.py --manifest runs/formal_a0/preflight_manifest.json \
+    --results runs/formal_a0/seed0/results.jsonl runs/formal_a0/seed1/results.jsonl --report runs/formal_a0/audit_cli.txt
 ```
 
 - `--require-preflight` 會在 `--out` 和上一層找最新的 manifest，下列任一項不符就拒絕執行，並列出差異欄位：seed 必須在規劃內；manifest 在上一層時，`--out` 必須是 `seed<k>`；代理、任務、區域、reps、故障率、故障種類與快照雜湊重算出的 `config_fingerprint` 必須相同。未加旗標時程式完全不碰預檢，行為與原本相同。
@@ -170,6 +174,17 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
   - 壞行：無法解析成 JSON 物件的行。
   - 欄位缺失：缺必要欄位；done 另外需要 db、output.claimed_success、seconds.total。
   - 設定不符：seed、fault_rate、faults 與規劃不同，或與 trial_id 不一致。
+- **稽核 CLI 補齊（草稿）**：原本的目錄模式（`--out <輸出目錄>`）完全不變；這次另外加了檔案模式和 `--report`。
+  - 檔案模式：用 `--manifest` 加 `--results <results.jsonl…>`，不必照 `seed<k>/` 的目錄結構放檔。
+    - seed 從檔案所在的目錄名 `seed<k>` 推得。推不出時，只有在 manifest 只有一個 seed、而且只給一個檔時，才自動對應到那個 seed。
+    - manifest 有、但沒給檔的 seed，該 seed 的回合全部算缺漏；給了規劃外 seed 的檔，算多餘。
+    - 稽核規則和目錄模式共用同一段程式（`_audit_seed`），口徑相同，有測試確認兩種模式的結果一致。
+    - 目錄模式另外會掃描輸出目錄裡規劃外位置的 results.jsonl；檔案模式只看指定的檔。
+  - `--report <檔>`：兩種模式都能用，把文字摘要寫成檔，而且列出**全部**明細，畫面上每類最多列 10 項。`--json` 照舊。兩者都是檔案已存在就拒絕、不覆寫。
+  - 為什麼不用 `--out` 寫摘要：原本的 CLI 已經用 `--out` 表示輸出目錄，`formal_pipeline` 和既有用法都依賴這個意思，改掉會破壞預設行為，所以摘要檔改用 `--report`。
+  - 結束代碼：0 完整；2 不完整（有缺漏等問題）；3 檔案錯誤；4 用法錯誤。
+    - 3 包括：找不到或讀不了 manifest、manifest 缺 config 或區域、指定的 results 檔不存在、推不出 seed、兩個檔對到同一個 seed、報告檔已存在。
+    - 4 包括：`--out` 和 `--results` 都沒給或都給，或檔案模式沒給 `--manifest`。
 - infra_error 之後重跑成功，是 run_experiment 原本的續跑行為，只計入「重跑後完成」，不算問題。稽核只讀檔，不重新判分；判分仍由 `run_experiment.py summarize` 用 checker 做。
 
 ## 一鍵流水線 `formal_pipeline.py`（草稿）
@@ -343,3 +358,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 20. 流水線 Holm（`formal_pipeline --holm`，草稿）：要不要等 A1–A3 加入後改成預設開啟，以及校正失敗沿用「40 報告」這個結束代碼是否合適，待組員確認；校正方法和比較族的待確認事項同第 18 點。合成數字不可當研究結果。
 
 21. `result_stats` 獨立 CLI（草稿）：缺欄位時目前整批拒絕（結束代碼 3），還是要改成略過並警告；必要欄位要不要再加 `zone`、`rep`；給目錄時要不要再往下找更多層。這些待組員確認。合成數字不可當研究結果。
+
+22. 稽核 CLI 檔案模式（`result_audit --results`，草稿）：推不出 seed 時要不要加 `--seed` 手動指定、摘要檔旗標名稱 `--report`（因為 `--out` 已經是輸出目錄）是否合適，待組員確認。合成數字不可當研究結果。

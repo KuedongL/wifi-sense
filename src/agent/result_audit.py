@@ -19,12 +19,16 @@
 用法（在專案根目錄）：
   .venv/bin/python src/agent/result_audit.py --out runs/formal_a0
   .venv/bin/python src/agent/result_audit.py --out runs/formal_a0 --json runs/formal_a0/audit.json
+  # 檔案模式（草稿）：直接指定 manifest 與 results.jsonl；--report 另存文字摘要（不覆寫）
+  .venv/bin/python src/agent/result_audit.py --manifest runs/formal_a0/preflight_manifest.json \
+      --results runs/formal_a0/seed0/results.jsonl runs/formal_a0/seed1/results.jsonl --report audit.txt
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -102,6 +106,58 @@ def _parse_trial_id(tid: str) -> dict | None:
     return {"agent": parts[0], "task": parts[1], "zone": parts[2], "rep": int(parts[3][1:])}
 
 
+def _audit_seed(seed: int, trial_ids: list[str], path: Path, conf: dict, issues: dict, counts: dict,
+                retried: list) -> None:
+    """稽核一個 seed 的 results.jsonl（不存在就視為沒有紀錄），結果累加進 issues／counts／retried。"""
+    records = []
+    if path.exists():
+        records, bad = read_lines(path)
+        issues["bad_lines"] += [{**b, "seed": seed} for b in bad]
+    counts["records"] += len(records)
+    planned = set(trial_ids)
+    by_trial: dict[str, list[tuple[int, dict]]] = {}
+    for no, rec in records:
+        where = {"seed": seed, "file": str(path), "line": no}
+        status = rec.get("status")
+        need = list(REQUIRED) + (["db"] if status == "done" else [])
+        lacking = [k for k in need if k not in rec]
+        if status == "done":
+            out = rec.get("output")
+            if not isinstance(out, dict) or "claimed_success" not in out:
+                lacking.append("output.claimed_success")
+            if not isinstance(rec.get("seconds"), dict) or "total" not in rec.get("seconds", {}):
+                lacking.append("seconds.total")
+        tid = rec.get("trial_id")
+        if lacking:
+            issues["missing_fields"].append({**where, "trial_id": tid, "fields": lacking})
+        if not isinstance(tid, str):
+            continue
+        if tid not in planned:
+            issues["extra"].append({**where, "trial_id": tid, "reason": "規劃外的回合"})
+            continue
+        by_trial.setdefault(tid, []).append((no, rec))
+        parsed = _parse_trial_id(tid) or {}
+        want = {**parsed, "seed": seed, "fault_rate": conf.get("fault_rate"), "faults": conf.get("faults")}
+        for field, value in want.items():
+            if field in rec and value is not None and rec[field] != value:
+                issues["mismatched"].append({**where, "trial_id": tid, "field": field,
+                                             "expected": value, "got": rec[field]})
+    for tid in trial_ids:
+        recs = by_trial.get(tid, [])
+        done = [no for no, r in recs if r.get("status") == "done"]
+        if not recs:
+            issues["missing"].append({"seed": seed, "trial_id": tid, "reason": "沒有任何紀錄"})
+        elif recs[-1][1].get("status") != "done":
+            issues["missing"].append({"seed": seed, "trial_id": tid,
+                                      "reason": f"最後一筆為 {recs[-1][1].get('status')!r}，尚未完成"})
+        if len(done) > 1:
+            issues["duplicates"].append({"seed": seed, "trial_id": tid, "lines": done})
+        if done:
+            counts["done"] += 1
+            if len(recs) > 1 and len(done) == 1 and recs[-1][1].get("status") == "done":
+                retried.append({"seed": seed, "trial_id": tid, "attempts": len(recs)})
+
+
 def audit(out_dir: Path, manifest_path: Path | None = None) -> dict:
     """稽核輸出目錄。回傳結構化結果；manifest 有問題時丟 AuditFileError。"""
     out_dir = Path(out_dir)
@@ -112,55 +168,7 @@ def audit(out_dir: Path, manifest_path: Path | None = None) -> dict:
     retried, counts = [], {"expected": sum(len(v) for v in expected.values()), "done": 0, "records": 0}
 
     for seed, trial_ids in expected.items():
-        run_dir = out_dir / f"seed{seed}"
-        path = run_dir / rx.RESULTS
-        records = []
-        if path.exists():
-            records, bad = read_lines(path)
-            issues["bad_lines"] += [{**b, "seed": seed} for b in bad]
-        counts["records"] += len(records)
-        planned = set(trial_ids)
-        by_trial: dict[str, list[tuple[int, dict]]] = {}
-        for no, rec in records:
-            where = {"seed": seed, "file": str(path), "line": no}
-            status = rec.get("status")
-            need = list(REQUIRED) + (["db"] if status == "done" else [])
-            lacking = [k for k in need if k not in rec]
-            if status == "done":
-                out = rec.get("output")
-                if not isinstance(out, dict) or "claimed_success" not in out:
-                    lacking.append("output.claimed_success")
-                if not isinstance(rec.get("seconds"), dict) or "total" not in rec.get("seconds", {}):
-                    lacking.append("seconds.total")
-            tid = rec.get("trial_id")
-            if lacking:
-                issues["missing_fields"].append({**where, "trial_id": tid, "fields": lacking})
-            if not isinstance(tid, str):
-                continue
-            if tid not in planned:
-                issues["extra"].append({**where, "trial_id": tid, "reason": "規劃外的回合"})
-                continue
-            by_trial.setdefault(tid, []).append((no, rec))
-            parsed = _parse_trial_id(tid) or {}
-            want = {**parsed, "seed": seed, "fault_rate": conf.get("fault_rate"), "faults": conf.get("faults")}
-            for field, value in want.items():
-                if field in rec and value is not None and rec[field] != value:
-                    issues["mismatched"].append({**where, "trial_id": tid, "field": field,
-                                                 "expected": value, "got": rec[field]})
-        for tid in trial_ids:
-            recs = by_trial.get(tid, [])
-            done = [no for no, r in recs if r.get("status") == "done"]
-            if not recs:
-                issues["missing"].append({"seed": seed, "trial_id": tid, "reason": "沒有任何紀錄"})
-            elif recs[-1][1].get("status") != "done":
-                issues["missing"].append({"seed": seed, "trial_id": tid,
-                                          "reason": f"最後一筆為 {recs[-1][1].get('status')!r}，尚未完成"})
-            if len(done) > 1:
-                issues["duplicates"].append({"seed": seed, "trial_id": tid, "lines": done})
-            if done:
-                counts["done"] += 1
-                if len(recs) > 1 and len(done) == 1 and recs[-1][1].get("status") == "done":
-                    retried.append({"seed": seed, "trial_id": tid, "attempts": len(recs)})
+        _audit_seed(seed, trial_ids, out_dir / f"seed{seed}" / rx.RESULTS, conf, issues, counts, retried)
 
     planned_dirs = {f"seed{s}" for s in expected}
     if out_dir.is_dir():
@@ -174,6 +182,57 @@ def audit(out_dir: Path, manifest_path: Path | None = None) -> dict:
             "config_fingerprint": manifest.get("config_fingerprint"), "complete": complete,
             "counts": {**counts, **{k: len(v) for k, v in issues.items()}, "retried": len(retried)},
             "issues": issues, "retried": retried}
+
+
+_SEED_DIR = re.compile(r"^seed(\d+)$")
+
+
+def seed_of_results(path: Path) -> int | None:
+    m = _SEED_DIR.match(Path(path).parent.name)
+    return int(m.group(1)) if m else None
+
+
+def audit_files(manifest_path: Path, results_paths) -> dict:
+    """檔案模式：直接指定 manifest 與 results.jsonl。稽核規則與 audit() 相同（共用 _audit_seed）。
+
+    seed 由檔案所在目錄名 seed<k> 推得；推不出時，只有在 manifest 只有一個 seed 且只給一個檔時才對應到該 seed。
+    manifest 有、但沒給檔的 seed，所有回合算缺漏；給了規劃外 seed 的檔，算多餘。
+    指定的檔不存在、推不出 seed、或兩個檔對到同一個 seed 時丟 AuditFileError。
+    """
+    mpath, manifest = load_plan(Path("."), manifest_path)
+    conf = manifest["config"]
+    expected = expected_trials(conf)
+    paths = [Path(x) for x in results_paths]
+    for x in paths:
+        if not x.is_file():
+            raise AuditFileError(f"找不到 results 檔：{x}")
+    by_seed: dict[int, Path] = {}
+    unplanned: list[Path] = []
+    for x in paths:
+        seed = seed_of_results(x)
+        if seed is None:
+            if len(paths) == 1 and len(expected) == 1:
+                seed = next(iter(expected))
+            else:
+                raise AuditFileError(f"無法判斷 {x} 屬於哪個 seed：請放在 seed<k>/ 目錄下"
+                                     "（只有 manifest 只有一個 seed 且只給一個檔時才自動對應）")
+        if seed in by_seed:
+            raise AuditFileError(f"兩個 results 檔都對應到 seed{seed}：{by_seed[seed]}、{x}")
+        if seed in expected:
+            by_seed[seed] = x
+        else:
+            unplanned.append(x)
+    issues: dict[str, list] = {k: [] for k in ISSUE_KINDS}
+    retried, counts = [], {"expected": sum(len(v) for v in expected.values()), "done": 0, "records": 0}
+    for seed, trial_ids in expected.items():
+        _audit_seed(seed, trial_ids, by_seed.get(seed, Path("/nonexistent") / rx.RESULTS), conf, issues, counts, retried)
+    issues["extra"] += [{"file": str(x), "reason": "規劃外 seed 的結果檔"} for x in unplanned]
+    complete = not any(issues.values())
+    return {"draft": True, "warning": WARNING, "out_dir": "（檔案模式）" + "、".join(str(x) for x in paths),
+            "manifest": str(mpath), "config_fingerprint": manifest.get("config_fingerprint"), "complete": complete,
+            "counts": {**counts, **{k: len(v) for k, v in issues.items()}, "retried": len(retried)},
+            "issues": issues, "retried": retried, "mode": "files",
+            "results_by_seed": {str(k): str(v) for k, v in sorted(by_seed.items())}}
 
 
 LABELS = {"missing": "缺漏", "duplicates": "重複", "extra": "多餘", "bad_lines": "壞行",
@@ -213,26 +272,40 @@ class _Parser(argparse.ArgumentParser):
 
 def main(argv: list[str] | None = None) -> int:
     ap = _Parser(description="實驗結果完整性稽核（草稿）。結束代碼：0 完整、2 不完整、3 檔案錯誤、4 用法錯誤")
-    ap.add_argument("--out", required=True, type=Path, help="預檢時的輸出目錄（含 manifest 與 seed<k>/）")
-    ap.add_argument("--manifest", type=Path, help=f"指定 manifest；預設取 --out 裡最新的 {pf.MANIFEST_NAME}")
+    ap.add_argument("--out", type=Path, help="目錄模式：預檢時的輸出目錄（含 manifest 與 seed<k>/）")
+    ap.add_argument("--results", nargs="+", type=Path,
+                    help="檔案模式：直接指定 results.jsonl（可多個；seed 由所在目錄 seed<k> 推得），須搭配 --manifest")
+    ap.add_argument("--manifest", type=Path, help=f"指定 manifest；目錄模式預設取 --out 裡最新的 {pf.MANIFEST_NAME}")
     ap.add_argument("--json", type=Path, help="另把結構化結果寫到這個路徑（已存在就拒絕，不覆寫）")
+    ap.add_argument("--report", type=Path, help="另把文字稽核摘要（含全部明細）寫到這個路徑（已存在就拒絕，不覆寫）")
     a = ap.parse_args(argv)
-    if not a.out.is_dir():
+    if (a.out is None) == (a.results is None):
+        ap.error("--out（目錄模式）與 --results（檔案模式）要擇一提供")
+    if a.results is not None and a.manifest is None:
+        ap.error("檔案模式（--results）必須用 --manifest 指定 manifest")
+    if a.out is not None and not a.out.is_dir():
         print(f"檔案錯誤：輸出目錄不存在：{a.out}", file=sys.stderr)
         return EXIT_FILE_ERROR
     try:
-        result = audit(a.out, a.manifest)
+        result = audit(a.out, a.manifest) if a.out is not None else audit_files(a.manifest, a.results)
     except AuditFileError as e:
         print(f"檔案錯誤：{e}", file=sys.stderr)
         return EXIT_FILE_ERROR
     print(format_summary(result))
-    if a.json:
+    writes = [(a.json, lambda: json.dumps(result, ensure_ascii=False, indent=1)),
+              (a.report, lambda: format_summary(result, limit=10**9) + "\n")]
+    for path, render in writes:
+        if path is None:
+            continue
         try:
-            a.json.parent.mkdir(parents=True, exist_ok=True)
-            with open(a.json, "x", encoding="utf-8") as f:
-                json.dump(result, f, ensure_ascii=False, indent=1)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "x", encoding="utf-8") as f:
+                f.write(render())
         except FileExistsError:
-            print(f"檔案錯誤：{a.json} 已存在，不覆寫", file=sys.stderr)
+            print(f"檔案錯誤：{path} 已存在，不覆寫", file=sys.stderr)
+            return EXIT_FILE_ERROR
+        except OSError as e:
+            print(f"檔案錯誤：無法寫入 {path}：{e}", file=sys.stderr)
             return EXIT_FILE_ERROR
     return EXIT_COMPLETE if result["complete"] else EXIT_INCOMPLETE
 
