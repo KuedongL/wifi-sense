@@ -47,6 +47,7 @@
 | `test_design_check.py` | 設計檢查驗收：達標、未達標只警告不阻擋（結束代碼仍 0）、未啟用時輸出與指紋不變、dry-run 顯示、參數不合理在預檢擋下、報告附假設與警語 |
 | `test_formal_pipeline.py` | 流水線驗收：dry-run 不產檔、小矩陣端到端（真的啟動伺服器）與續跑不覆寫、稽核不完整停下、指紋不符拒絕、各步結束代碼 |
 | `experiment_design.py` | 實驗設計估算（**草稿**）：由目標 Wilson 95% 半寬與預期成功率反推每組回合數；由 seeds×reps×區域×任務×代理算總回合與推估時長；印 reps 對照表。不執行回合 |
+| `test_experiment_design_json.py` | 估算 `--json` 驗收：文字輸出的開頭與段落不變；JSON 的輸入、目標反推、對照表、假設和函式算出的值一致；沒給目標或秒數時的空值；文字和 JSON 數字相同；壞輸入（8 種）回 4 並附錯誤 JSON；argparse 錯誤回 4；嚴格 JSON；以腳本執行不寫檔 |
 | `test_experiment_design.py` | 估算驗收：與 `result_stats.wilson` 一致、反推為最小 n、單調性、邊界（p＝0/1、半寬過小/過大）、CLI 煙霧 |
 | `result_breakdown.py` | 分層與配對統計（**草稿**）：依 (代理, 任務, 區域) 與 (代理, 任務, 故障類型) 分層、checker 失敗原因拆解、兩代理配對比較加 McNemar exact；只讀 summary.json |
 | `test_result_breakdown.py` | 分層驗收：分層數字、Wilson 一致且重用、reasons 計數口徑、配對四格與 McNemar 手算值、目錄掃描不重複、CLI 與拒絕覆寫 |
@@ -67,7 +68,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `run_experiment.py` | 執行回合、彙總 | `run`：`--snapshot`、`--out`；`summarize`、`stats`：`--out` | `results.jsonl`（可續跑）、`summary.json`、統計表 | 0 成功；錯誤時印訊息後回 1；argparse 用法錯誤回 2 |
 | `smoke_matrix.py` | 冒煙矩陣：A0 × D1/D4 × 4 組 FaultPlan | `--out`（預設 `runs/smoke/`）、`--snapshot`、`--zones`、`--reps` | summary 和 md 報告 | 0 成功；未攔截的例外回 1；argparse 用法錯誤回 2 |
 | `experiment_preflight.py` | 正式實驗前的檢查，產生 manifest | `--out`、`--seeds`、`--reps`、`--fault-rate` 等 | `manifest.json`（拒絕覆蓋既有結果） | 0 通過；2 預檢失敗；argparse 用法錯誤也是 2 |
-| `experiment_design.py` | 估算 Wilson 半寬、回合數、時長 | `--p`、`--target-half-width`、`--seeds`、`--reps` 等 | stdout 對照表；不執行回合 | 0 成功、4 用法 |
+| `experiment_design.py` | 估算 Wilson 半寬、回合數、時長 | `--p`、`--target-half-width`、`--seeds`、`--reps` 等 | stdout 對照表；`--json` 改印 JSON；不執行回合、不寫檔 | 0 成功、4 用法 |
 | `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，或用 `--config` 設定檔（CLI 優先）；可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`） | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
 | `result_audit.py` | 結果完整性稽核（只讀） | `--out`（目錄模式），或 `--manifest` 加 `--results`（檔案模式） | stdout 文字摘要；`--json` 不給路徑時改印摘要 JSON；可加 `--report`、`--json <路徑>`（不覆寫） | 0 完整、2 不完整、3 檔案錯誤、4 用法 |
 | `result_stats.py` | 依 (代理, 任務) 算成功率、Wilson 區間 | summary.json 或其所在目錄 | stdout md；`--json` 改輸出 JSON；可加 `--out`（不覆寫） | 0 成功、3 檔案／欄位錯誤、4 用法 |
@@ -425,6 +426,22 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 - 半寬的定義是 (Wilson 上界 − 下界)/2，公式與 `result_stats.wilson` 相同；當成功數 p·n 是整數時，兩者結果完全一致。
 - 主要假設是各回合獨立、成功率固定。實際上不同區域的情境不同，同一個 (seed, 區域, rep) 的故障也固定，所以真正的區間可能比估算的寬。
 - 結束代碼：0 成功；4 用法錯誤或數值不合理，包括半寬 ≥ 0.5（過大），或 100 萬回合內仍達不到目標（過小）。
+- **機器可讀摘要（opt-in `--json`，草稿，待組員確認）**：
+  - 不加 `--json` 時，文字輸出、stderr 和結束代碼都和原本相同。已拿改版前的程式，對 7 組參數（含錯誤情況）逐字比對過。唯一的差異是 argparse 自己的用法錯誤訊息，因為多了一個旗標，usage 那行會多出 `[--json]`。
+  - 加了 `--json`：stdout **只印一份 JSON，取代文字輸出**。這支程式原本就沒有寫檔的選項，所以沒有和 `--out` 組合的問題，也不會寫任何檔，有測試確認。
+  ```bash
+  .venv/bin/python src/agent/experiment_design.py --target-half-width 0.1 --p 0.7,0.5 --seeds 3 --seconds-per-trial 1.5 --json
+  ```
+  - 欄位：
+    - 識別與口徑：`schema`（`experiment_design.summary/1`）、`draft`、`warning`、`synthetic_note`（「合成數字不可當研究結果」）、`confidence_level`、`interval`。
+    - `inputs`：實際用到的輸入參數，包括預設值。
+    - `targets`：每個 p 一筆，列出 `required_n`、`min_reps`、`n_per_group`、`total_trials`、`seconds`。沒給 `--target-half-width` 時是空陣列。
+    - `table`：reps 對照表。每列有 `n_per_group`、`total_trials`、`seconds`，以及每個 p 的 `half_width`。
+    - `assumptions`：假設清單。
+    - 沒給 `--seconds-per-trial` 時，`seconds` 為 null。
+  - 數字和文字輸出來自同一份計算（`design_table`、`required_n`、`min_reps`），有測試對照兩者。輸出一律是嚴格 JSON。
+  - 壞輸入**沿用原本的結束代碼 4**，stderr 照舊印原因；加 `--json` 時，stdout 另外印一份只有 `exit_code`（4）和 `error` 的 JSON。
+  - argparse 本身的用法錯誤，例如 `--seeds x`，照舊回 4，stdout 不印任何東西。
 
 ## 分層與配對統計 `result_breakdown.py`（草稿）
 
@@ -602,3 +619,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 31. 統計 `--json`（`result_stats`，草稿）：`groups` 目前直接沿用 `build_stats` 的全部欄位，要不要只留成功率和區間；成功率和區間照存檔值保留 4 位小數；`--json` 時 `--title` 不起作用。這些待組員確認。合成數字不可當研究結果。
 
 32. 分層 `--json`（`result_breakdown`，草稿）：目前沿用分層結果的全部欄位（含各段說明文字），要不要精簡；`--json` 時改輸出 JSON、取代 Markdown，沒有提供兩者同時輸出；頂層 `holm` 布林是為了方便判斷而另外加的。這些待組員確認。合成數字不可當研究結果。
+
+33. 估算 `--json`（`experiment_design`，草稿）：JSON 會取代文字輸出，沒有提供兩者同時輸出；這支程式沒有 `--out`，要不要加寫檔選項；壞輸入沿用結束代碼 4，沒有像其他 CLI 一樣改用 3。這些待組員確認。預期成功率是假設不是結果，合成數字不可當研究結果。

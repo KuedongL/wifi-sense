@@ -21,11 +21,14 @@ p·n 為整數時與 result_stats.wilson 完全一致。
 
 用法（在專案根目錄）：
   .venv/bin/python src/agent/experiment_design.py --target-half-width 0.1 --p 0.7 --seeds 3 --seconds-per-trial 1.5
+  # opt-in（草稿）：stdout 改印機器可讀 JSON 摘要（取代文字）；結束代碼不變
+  .venv/bin/python src/agent/experiment_design.py --target-half-width 0.1 --p 0.7 --json
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 from pathlib import Path
@@ -169,6 +172,26 @@ def _ints(text: str) -> tuple[int, ...]:
     return tuple(int(x) for x in text.split(",") if x.strip())
 
 
+JSON_SCHEMA = "experiment_design.summary/1"
+SYNTHETIC_NOTE = "合成數字不可當研究結果"
+
+
+def summary_json(inputs: dict, rows: list[dict], targets: list[dict], p_values) -> str:
+    """opt-in --json（草稿）：與文字輸出同一份計算（design_table、required_n、min_reps），不另算。"""
+    table = [{"reps": r["reps"], "n_per_group": r["n_per_group"], "total_trials": r["total_trials"],
+              "half_width": [{"p": p, "half_width": r["half_width"][p]} for p in p_values],
+              "seconds": r.get("seconds")} for r in rows]
+    doc = {"schema": JSON_SCHEMA, "draft": True, "warning": WARNING, "synthetic_note": SYNTHETIC_NOTE,
+           "confidence_level": LEVEL, "interval": "wilson", "inputs": inputs,
+           "targets": targets, "table": table, "assumptions": list(ASSUMPTIONS)}
+    return json.dumps(doc, ensure_ascii=False, indent=1, allow_nan=False) + "\n"
+
+
+def error_json(message: str) -> str:
+    return json.dumps({"schema": JSON_SCHEMA, "draft": True, "warning": WARNING, "synthetic_note": SYNTHETIC_NOTE,
+                       "exit_code": EXIT_USAGE, "error": message}, ensure_ascii=False, indent=1)
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
@@ -186,6 +209,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--agents", type=int, default=1, help="代理數，預設 1（目前只有 rule_baseline）")
     ap.add_argument("--reps", default=",".join(map(str, DEFAULT_REPS)), help="要列在對照表的 reps，逗號分隔")
     ap.add_argument("--seconds-per-trial", type=float, help="每回合秒數（含伺服器啟動），給了才推估總時長")
+    ap.add_argument("--json", action="store_true",
+                    help="opt-in（草稿）：stdout 改印機器可讀 JSON 摘要（輸入、估算回合數／總回合／時長、假設、警語），取代文字")
     a = ap.parse_args(argv)
     try:
         p_values = _floats(a.p)
@@ -195,12 +220,16 @@ def main(argv: list[str] | None = None) -> int:
         for p in p_values:
             _check_p(p)
         rows = design_table(p_values, a.seeds, a.zones, a.tasks, a.agents, reps_list, a.seconds_per_trial)
-        targets = []
+        targets, target_data = [], []
         if a.target_half_width is not None:
             for p in p_values:
                 need = required_n(a.target_half_width, p)
                 reps = min_reps(a.target_half_width, p, a.seeds, a.zones)
                 total = total_trials(a.seeds, reps, a.zones, a.tasks, a.agents)
+                target_data.append({"p": p, "required_n": need, "min_reps": reps,
+                                    "n_per_group": per_group_n(a.seeds, reps, a.zones), "total_trials": total,
+                                    "seconds": None if a.seconds_per_trial is None
+                                    else estimate_seconds(total, a.seconds_per_trial)})
                 line = (f"- p={p:g}：每組至少 n={need}；以 seeds={a.seeds}、區域={a.zones} 需 reps≥{reps}"
                         f"（每組 n={per_group_n(a.seeds, reps, a.zones)}、總回合 {total}")
                 if a.seconds_per_trial is not None:
@@ -208,7 +237,20 @@ def main(argv: list[str] | None = None) -> int:
                 targets.append(line + "）")
     except (DesignError, ValueError) as e:
         print(f"用法錯誤：{e}", file=sys.stderr)
+        if a.json:
+            print(error_json(f"用法錯誤：{e}"))
         return EXIT_USAGE
+    if a.json:                              # stdout 只有一份 JSON；文字輸出不印
+        inputs = {"p": list(p_values), "target_half_width": a.target_half_width, "seeds": a.seeds,
+                  "zones": a.zones, "tasks": a.tasks, "agents": a.agents, "reps": list(reps_list),
+                  "seconds_per_trial": a.seconds_per_trial}
+        try:
+            print(summary_json(inputs, rows, target_data, p_values), end="")
+        except ValueError as e:             # 例如 --seconds-per-trial inf 之類無法成為嚴格 JSON 的值
+            print(f"用法錯誤：{e}", file=sys.stderr)
+            print(error_json(f"用法錯誤：{e}"))
+            return EXIT_USAGE
+        return EXIT_OK
     print(f"⚠️ {WARNING}")
     print(f"設定：seeds={a.seeds}、區域={a.zones}、任務={a.tasks}、代理={a.agents}；信賴水準 {int(LEVEL * 100)}%（Wilson）")
     if targets:
