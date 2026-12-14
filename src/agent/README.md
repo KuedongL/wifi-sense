@@ -29,6 +29,7 @@
 | `test_seed_breakdown.py` | 逐 seed 對照驗收：多 seed 分列、unknown、空資料、Wilson 重用、Markdown 與報告嵌入、預設合併口徑未改 |
 | `test_infra_sensitivity.py` | infra_error 敏感度對照驗收：兩種分母、Wilson 重用、預設口徑未改、舊紀錄安全處理、Markdown 與報告嵌入 |
 | `test_report_breakdown.py` | 報告整合與時長驗收：report.md 預設附分層／失敗原因／配對不適用／時長、`--no-breakdown`、舊 results 歸 not_recorded、mean/median/p95 算法、缺值壞值略過 |
+| `test_design_check.py` | 設計檢查驗收：達標、未達標只警告不阻擋（結束代碼仍 0）、未啟用時輸出與指紋不變、dry-run 顯示、參數不合理在預檢擋下、報告附假設與警語 |
 | `test_formal_pipeline.py` | 流水線驗收：dry-run 不產檔、小矩陣端到端（真的啟動伺服器）與續跑不覆寫、稽核不完整停下、指紋不符拒絕、各步結束代碼 |
 | `experiment_design.py` | 實驗設計估算（**草稿**）：由目標 Wilson 95% 半寬與預期成功率反推每組回合數；由 seeds×reps×區域×任務×代理算總回合與推估時長；印 reps 對照表。不執行回合 |
 | `test_experiment_design.py` | 估算驗收：與 `result_stats.wilson` 一致、反推為最小 n、單調性、邊界（p＝0/1、半寬過小/過大）、CLI 煙霧 |
@@ -185,6 +186,12 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
   - 配對比較：目前只有一個代理，標「不適用」並寫明原因。
   - 時長統計。
   這些章節的標題都降一級，所以整份報告只有一個 H1。加 `--no-breakdown` 就恢復成原本的報告內容。舊的 results 沒有 `fault_types` 時，故障分層歸 `not_recorded`，不會中斷。
+- **設計檢查（opt-in，草稿）**：加 `--target-half-width 0.1` 才啟用，預設不檢查，行為和原本完全相同。
+  - 計算方式：用 `experiment_design.required_n`／`min_reps`，算出要讓每組（代理×任務）的 Wilson 95% 半寬不超過目標，需要多少回合（n）和 reps，再和本次計畫的 reps 比較。每組 n＝seeds × reps × 區域數。
+  - 假設成功率用 `--assumed-rate`，預設 0.5，和 `experiment_design` 一樣，是最保守的值。這是輸入的假設，不是結果。
+  - 結果會在預檢後印出；`--dry-run` 也會印。正式執行時，會另存 `design_check.json`，並在 `report.md` 加「設計檢查」章節，列出目標半寬、假設成功率、所需 n 和 reps、實際 reps、預估半寬、是否達標，以及假設和草稿警語。
+  - **reps 不足只警告，不阻擋**，結束代碼語意不變，仍是 0。目標半寬或假設成功率不合理（例如半寬 ≥ 0.5、成功率超出 0–1）時，算預檢錯誤，結束代碼 10，不會開始執行。
+  - 設計檢查**不寫進 manifest**，所以 `config_fingerprint` 不會因為有沒有開檢查而改變，續跑比對不受影響。
 - 報告合併所有 seed 計算成功率，並附上 manifest 指紋、git commit、未提交檔案數和稽核結果，方便對回這份報告是由哪個設定跑出來的。
 
 ## 實驗設計估算 `experiment_design.py`（草稿）
@@ -286,3 +293,8 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - p95 採用最近秩法（不內插），以及是否把 infra_error 回合的 `seconds.total` 算進時長，待確認。
     - 目前沒有 `duration`、`elapsed` 欄位；要不要統一欄位名稱，待確認。
     合成數字不可當研究結果。
+17. 設計檢查（`formal_pipeline --target-half-width`，草稿）：
+    - 正式目標半寬要訂多少（例如 0.1），待組員與老師確認。
+    - 假設成功率要用多少（目前預設 0.5，最保守），待組員與老師確認。
+    - reps 不足時，目前只警告；要不要改成阻擋（例如給新的結束代碼），待組員與老師確認。
+    - 估算把每回合當成獨立的伯努利試驗，也沒有扣掉 infra_error，真正的區間可能更寬。合成數字不可當研究結果。

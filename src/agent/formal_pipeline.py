@@ -32,6 +32,7 @@ from typing import Callable, Protocol
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import experiment_design as ed  # noqa: E402
 import experiment_preflight as pf  # noqa: E402
 import result_audit as ra  # noqa: E402
 import result_breakdown as rb  # noqa: E402
@@ -43,6 +44,8 @@ EXIT_PREFLIGHT, EXIT_RUN, EXIT_AUDIT_INCOMPLETE, EXIT_AUDIT_FILE, EXIT_REPORT = 
 STEPS = ("預檢", "執行", "稽核", "報告")
 WARNING = pf.WARNING
 REPORT_NAME, AUDIT_JSON, AUDIT_TXT = "report.md", "audit.json", "audit_summary.txt"
+DESIGN_JSON = "design_check.json"
+DEFAULT_ASSUMED_RATE = 0.5   # 同 experiment_design --p 的預設（p=0.5 半寬最大，最保守）
 
 
 # ── LLM 代理：只預留介面，不實作 ──────────────────────────────────────────────
@@ -116,6 +119,53 @@ def describe_plan(cfg: pf.PreflightConfig) -> str:
     return "\n".join(lines)
 
 
+# ── 設計檢查（opt-in，草稿）──────────────────────────────────────────────────
+
+def design_check(cfg: pf.PreflightConfig, target: float, assumed_rate: float = DEFAULT_ASSUMED_RATE) -> dict:
+    """用 experiment_design 反推達到目標 Wilson 半寬所需的 reps，與本次 plan 的 reps 比較。只估算，不阻擋。
+
+    cfg 需已 resolve（zones 已展開）。輸入不合理時丟 experiment_design.DesignError。
+    """
+    seeds, zones = len(cfg.seeds), len(cfg.zones or [])
+    need_n = ed.required_n(target, assumed_rate)
+    need_reps = ed.min_reps(target, assumed_rate, seeds, zones)
+    n = ed.per_group_n(seeds, cfg.reps, zones)
+    achieved = ed.half_width(assumed_rate, n)
+    meets = n >= need_n
+    res = {"draft": True, "target_half_width": target, "assumed_rate": assumed_rate, "level": ed.LEVEL,
+           "seeds": seeds, "zones": zones, "per_group_n": n, "required_n": need_n,
+           "required_reps": need_reps, "actual_reps": cfg.reps, "achieved_half_width": round(achieved, 4),
+           "meets_target": meets, "assumptions": list(ed.ASSUMPTIONS), "warning": ed.WARNING}
+    if not meets:
+        res["shortfall"] = (f"reps {cfg.reps} 不足：每組 n＝{n}，假設成功率 {assumed_rate} 時半寬約 {achieved:.4f}，"
+                            f"超過目標 {target}；至少需要 reps {need_reps}（每組 n≥{need_n}）。只警告，不阻擋執行")
+    return res
+
+
+def describe_design_check(dc: dict) -> str:
+    lines = [f"設計檢查（opt-in，草稿）：目標半寬 {dc['target_half_width']}、假設成功率 {dc['assumed_rate']}"
+             f"（是假設，不是結果）、信賴水準 {dc['level']:.0%}",
+             f"  每組 n＝seeds {dc['seeds']} × reps {dc['actual_reps']} × 區域 {dc['zones']}＝{dc['per_group_n']}；"
+             f"所需 n {dc['required_n']}、所需 reps {dc['required_reps']}、預估半寬 {dc['achieved_half_width']:.4f}",
+             "  結果：" + ("達標" if dc["meets_target"] else f"⚠️ 警告：{dc['shortfall']}")]
+    return "\n".join(lines)
+
+
+def design_section(dc: dict) -> str:
+    rows = [("目標半寬", dc["target_half_width"]), ("假設成功率（輸入的假設，不是結果）", dc["assumed_rate"]),
+            ("信賴水準", f"{dc['level']:.0%}"), ("seeds × 區域", f"{dc['seeds']} × {dc['zones']}"),
+            ("實際 reps", dc["actual_reps"]), ("每組 n（代理×任務）", dc["per_group_n"]),
+            ("所需 n", dc["required_n"]), ("所需 reps", dc["required_reps"]),
+            ("預估半寬", f"{dc['achieved_half_width']:.4f}"), ("是否達標", "是" if dc["meets_target"] else "否（只警告）")]
+    lines = ["## 設計檢查（opt-in，草稿）", "", f"> ⚠️ {dc['warning']}。", "",
+             "| 項目 | 值 |", "|---|---|"] + [f"| {k} | {v} |" for k, v in rows] + [""]
+    if not dc["meets_target"]:
+        lines += [f"> ⚠️ {dc['shortfall']}。", ""]
+    lines += ["假設："] + [f"- {a}" for a in dc["assumptions"]] + [
+        "- 每組 n 以計畫回合數計；infra_error 不計入分母，實際 n 可能更小", ""]
+    return "\n".join(lines)
+
+
 def breakdown_section(out_dir: Path, seeds, agents) -> str:
     """把 result_breakdown 的結果接在報告後面（標題降一級）。單一代理時配對標「不適用」。"""
     paths = [out_dir / f"seed{s}" / "summary.json" for s in seeds]
@@ -142,7 +192,8 @@ def build_report(out_dir: Path, manifest_path: Path, manifest: dict, audit: dict
 
 
 def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[str], None] = print,
-             now=None, breakdown: bool = True) -> PipelineResult:
+             now=None, breakdown: bool = True, target_half_width: float | None = None,
+             assumed_rate: float = DEFAULT_ASSUMED_RATE) -> PipelineResult:
     outputs: dict[str, str] = {}
     errors = check_reserved(cfg)
     if cfg.snapshot is None or not (cfg.snapshot / "manifest.json").exists() \
@@ -159,6 +210,13 @@ def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[s
     for w in warns:
         log(f"  注意：{w}")
     cfg = pf.resolve(cfg)
+    dc = None
+    if target_half_width is not None:
+        try:
+            dc = design_check(cfg, target_half_width, assumed_rate)
+        except ed.DesignError as e:
+            return _fail(EXIT_PREFLIGHT, "預檢", [f"設計檢查參數不合理：{e}"], outputs)
+        log("  " + describe_design_check(dc).replace("\n", "\n  "))
     if dry_run:
         log(describe_plan(cfg))
         log("--dry-run：只印計畫，沒有產生任何檔案。")
@@ -170,6 +228,8 @@ def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[s
     mpath = pf.write_manifest(manifest, cfg.out_dir / pf.MANIFEST_NAME)
     outputs["manifest"] = str(mpath)
     log(f"  manifest：{mpath}")
+    if dc is not None:   # 另存，不寫進 manifest（不改 config_fingerprint）
+        outputs["design_check"] = str(write_new(cfg.out_dir / DESIGN_JSON, json.dumps(dc, ensure_ascii=False, indent=1)))
 
     # 2. 執行
     log("[2/4 執行]")
@@ -213,6 +273,8 @@ def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[s
     try:
         summaries = {seed: rx.summarize(cfg.out_dir / f"seed{seed}") for seed in cfg.seeds}
         text = build_report(cfg.out_dir, mpath, manifest, audit, summaries)
+        if dc is not None:
+            text += "\n" + design_section(dc)
         if breakdown:
             text += "\n" + breakdown_section(cfg.out_dir, cfg.seeds, _agents_for_runner(cfg.agents))
         outputs["report"] = str(write_new(cfg.out_dir / REPORT_NAME, text))
@@ -245,6 +307,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="只檢查並印出計畫，不產生任何檔案")
     ap.add_argument("--no-breakdown", action="store_true",
                     help="報告不附 result_breakdown 的分層、失敗原因、配對與時長章節（預設會附）")
+    ap.add_argument("--target-half-width", type=float, default=None,
+                    help="opt-in 設計檢查：目標 Wilson 95%% 半寬（例如 0.1）；預設不檢查。不足只警告，不阻擋")
+    ap.add_argument("--assumed-rate", type=float, default=DEFAULT_ASSUMED_RATE,
+                    help=f"設計檢查用的假設成功率（不是結果），預設 {DEFAULT_ASSUMED_RATE}（最保守）")
     a = ap.parse_args(argv)
     try:
         seeds = tuple(int(x) for x in pf._csv(a.seeds))
@@ -253,7 +319,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = pf.PreflightConfig(out_dir=a.out, seeds=seeds, reps=a.reps, fault_rate=a.fault_rate,
                              agents=pf._csv(a.agents), tasks=pf._csv(a.tasks), faults=pf._csv(a.faults),
                              zones=pf._csv(a.zones) if a.zones else None, snapshot=a.snapshot, resume=a.resume)
-    result = pipeline(cfg, dry_run=a.dry_run, breakdown=not a.no_breakdown)
+    result = pipeline(cfg, dry_run=a.dry_run, breakdown=not a.no_breakdown,
+                      target_half_width=a.target_half_width, assumed_rate=a.assumed_rate)
     if result.ok:
         print(f"完成。⚠️ {WARNING}")
     else:
