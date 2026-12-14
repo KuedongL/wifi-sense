@@ -94,6 +94,34 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 - 伺服器有回應但不是 200（例如注入的 5xx、429），屬於 A0 正常要回報的情況，結束代碼是 0，結果裡的 `action` 是 `error`。
 - 離線模式遇到不合規格的 status 時，CLI 回 3；`decide()` 本身遇到同樣情況則照舊回 `invalid_response`、不丟例外。
 
+## CI：GitHub Actions 自動測試（草稿，待組員確認）
+
+> ⚠️ 草稿，待組員確認：還沒推上 GitHub，也還沒在 GitHub 上實際跑過。測試只用合成快照驗證程式流通，任何合成數字都不可當研究結果。
+
+設定檔：`.github/workflows/test.yml`。
+
+**用途**：每次 push 或開 PR 時，自動在乾淨的環境跑一次全部測試，及早發現「本機會過、別人那邊不會過」的問題。
+
+**做法**：
+- 環境：ubuntu-latest、Python 3.12。
+- 安裝：只裝 `src/dt-api/requirements.txt`。
+- 測試：`python -m pytest src/agent src/dt-api -q`，和本機指令相同。
+
+**不做的事**：
+- 不部署，也不需要任何 secret；權限只有 `contents: read`。
+- 不呼叫 LLM 或 Ollama。
+- 不改任何程式行為或結束代碼。
+
+**其他設定**：
+- 同一個分支有新的 push 時，取消舊的那次執行。
+- 單次執行最多 20 分鐘；本機全部測試約 2.5 分鐘。
+
+**本機驗證（2026-12-14）**：
+- 用 PyYAML 讀檔，檢查觸發條件、權限、Python 版本、安裝步驟和測試指令。
+- 另外開一個全新的 Python 3.12 venv，只裝 requirements.txt，在只含 git 追蹤檔案的乾淨副本上跑：686 通過、1 略過、1 失敗。
+  - 失敗的是 `test_experiment_preflight.py` 的 manifest 測試，要求有 git commit；原因是那份副本是剛 `git init`、還沒有任何 commit。補一個 commit 後，該檔 46 項全過。GitHub 的 checkout 一定有 commit，所以不受影響。
+  - 略過的是 `test_result_breakdown.py` 一項，它需要本機的 `runs/smoke` 產出（不進版控）。CI 上也會略過，屬於預期內。
+
 ## 執行測試
 
 ```bash
@@ -432,3 +460,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 25. CLI 一致性（`test_cli_help.py`，草稿）：
     - `experiment_design --help` 原本會崩潰：help 字串的「95%」被 argparse 當成格式字元，丟 ValueError、結束代碼 1。已做最小修正：改寫成 `95%%`，畫面上仍顯示 95%。功能、預設值、結束代碼都沒改，另加回歸測試。
     - 結束代碼不一致，這次只記錄、沒有改：`run_experiment`、`smoke_matrix` 用法錯誤回 2，其他錯誤回 1；`experiment_preflight` 的預檢失敗和用法錯誤都回 2；其他 CLI 用 3 表示檔案錯誤、4 表示用法錯誤。要不要統一，待組員確認。合成數字不可當研究結果。
+
+26. CI（`.github/workflows/test.yml`，草稿）：觸發範圍要不要限縮到特定分支（目前所有分支的 push 和所有 PR 都會跑）、要不要加 Windows／其他 Python 版本、要不要設成合併前必須通過；`requirements.txt` 裡 pytest、pyyaml、openapi-spec-validator 沒有固定版本，要不要鎖版本。這些待組員確認。合成數字不可當研究結果。

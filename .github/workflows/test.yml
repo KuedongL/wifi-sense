@@ -1,0 +1,36 @@
+# WiFi-Sense 測試 CI（草稿，待組員確認）
+# 只跑既有 pytest（src/agent、src/dt-api），不部署、不需要任何 secret、不呼叫 LLM/Ollama。
+# 測試只用合成快照驗證程式流通；任何合成數字都不可當研究結果。
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: src/dt-api/requirements.txt
+
+      - name: 安裝相依套件
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r src/dt-api/requirements.txt
+
+      - name: 執行測試（src/agent + src/dt-api）
+        run: python -m pytest src/agent src/dt-api -q
