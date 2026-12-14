@@ -2,9 +2,9 @@
 """執行：python -m pytest src/agent -q（在專案根目錄）。
 
 --json 一致性與索引檢查（草稿，待組員確認）：
-- 6 個支援 opt-in --json 的 CLI，--help（以腳本執行）都列出 --json 選項，說明標明 opt-in 與草稿；
+- 7 個支援 opt-in --json 的 CLI（formal_pipeline 只能與 --dry-run 併用），--help（以腳本執行）都列出 --json 選項，說明標明 opt-in 與草稿；
 - 其餘 CLI 的 --help 不出現 --json（避免索引與實作不一致）；
-- src/agent/README.md「CLI 索引」表中這 6 個模組的列都有提到 --json；
+- src/agent/README.md「CLI 索引」表中這 7 個模組的列都有提到 --json；
 - README「--json 一覽」表的 schema 名稱與各模組程式常數相同。
 只讀 --help 與 README，不改任何 CLI 行為、不執行回合、不呼叫 LLM。合成數字不可當研究結果。
 """
@@ -28,8 +28,9 @@ README = HERE / "README.md"
 JSON_CLIS = {                      # 模組 → 程式裡的 schema 常數名稱
     "result_audit": "SUMMARY_SCHEMA", "result_stats": "JSON_SCHEMA", "result_breakdown": "JSON_SCHEMA",
     "experiment_design": "JSON_SCHEMA", "experiment_preflight": "JSON_SCHEMA", "rule_baseline": "JSON_SCHEMA",
+    "formal_pipeline": "PLAN_SCHEMA",
 }
-NON_JSON_CLIS = ("formal_pipeline", "run_experiment", "smoke_matrix")
+NON_JSON_CLIS = ("run_experiment", "smoke_matrix")
 
 
 def help_text(module: str, tmp_path: Path) -> str:

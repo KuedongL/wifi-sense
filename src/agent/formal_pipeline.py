@@ -20,6 +20,8 @@
       --seeds 0,1 --reps 3 --fault-rate 0.3 [--dry-run] [--resume]
   # opt-in 設定檔（草稿）：欄位只對應既有參數；CLI 明確給的參數優先；設定檔有錯回 4、不產生任何檔案
   .venv/bin/python src/agent/formal_pipeline.py --config src/agent/configs/formal_example.json [--reps 5] --dry-run
+  # opt-in（草稿）：dry-run 計畫改以機器可讀 JSON 印到 stdout；--json 只能和 --dry-run 併用
+  .venv/bin/python src/agent/formal_pipeline.py --config src/agent/configs/formal_example.json --dry-run --json
 """
 
 from __future__ import annotations
@@ -422,6 +424,7 @@ def read_config_file(path: Path) -> tuple[dict, dict]:
     unknown = sorted(k for k in raw if k not in CONFIG_FIELDS and k != COMMENT_KEY)
     if unknown:
         hint = "；--dry-run 請在命令列給" if "dry_run" in unknown else ""
+        hint += "；--json 請在命令列給（只能和 --dry-run 併用）" if "json" in unknown else ""
         errors.append(f"未知欄位：{', '.join(unknown)}（只接受 {', '.join(CONFIG_FIELDS)}、{COMMENT_KEY}{hint}）")
     c = raw.get(COMMENT_KEY)
     if COMMENT_KEY in raw and not (isinstance(c, str) or (isinstance(c, list) and all(isinstance(x, str) for x in c))):
@@ -492,8 +495,68 @@ def describe_effective_config(a: argparse.Namespace, sources: dict, path: Path, 
     return "\n".join(lines)
 
 
+# ── opt-in --dry-run --json（草稿）────────────────────────────────────────────
+
+PLAN_SCHEMA = "formal_pipeline.plan/1"
+SYNTHETIC_NOTE = "合成數字不可當研究結果"
+
+
+def plan_steps(cfg: pf.PreflightConfig, *, breakdown: bool, breakdown_csv: bool, holm: bool) -> list[dict]:
+    """與 describe_plan 同一份步驟（cfg 需已 resolve）；只描述，不產生任何檔案。"""
+    n_agents = len(set(cfg.agents))
+    steps = [{"n": 1, "name": "預檢", "outputs": [str(cfg.out_dir / pf.MANIFEST_NAME)]},
+             {"n": 2, "name": "執行", "outputs": [str(cfg.out_dir / f"seed{s}" / rx.RESULTS) for s in cfg.seeds],
+              "note": "每個 seed 先比對 manifest 指紋"},
+             {"n": 3, "name": "稽核", "outputs": [AUDIT_JSON, AUDIT_TXT]},
+             {"n": 4, "name": "報告", "outputs": [REPORT_NAME], "breakdown": breakdown,
+              "holm": holm, "holm_applicable": holm and n_agents >= 2}]
+    if breakdown_csv:
+        steps.append({"n": 5, "name": "分層／配對 CSV（opt-in）", "outputs": [str(cfg.out_dir / BREAKDOWN_CSV)],
+                      "note": "已存在就另存 .1，不覆寫"})
+    return steps
+
+
+def plan_json(*, result: PipelineResult, cfg: pf.PreflightConfig | None, a: argparse.Namespace | None,
+              warnings: list[str], config_source: dict | None, sources: dict | None,
+              design: dict | None = None) -> str:
+    """--dry-run --json 的 stdout。數字取自 pf.resolve／pf.plan／design_check 的既有計算，不另算。"""
+    ok = result.ok
+    doc = {"schema": PLAN_SCHEMA, "draft": True, "warning": WARNING, "synthetic_note": SYNTHETIC_NOTE,
+           "dry_run": True, "ok": ok, "exit_code": result.code, "failed_step": None if ok else result.step,
+           "errors": list(result.reasons), "warnings": list(warnings),
+           "config_source": config_source,
+           "effective_config": None if a is None else
+           {k: (None if getattr(a, k) is None else str(getattr(a, k)) if isinstance(getattr(a, k), Path)
+                else getattr(a, k)) for k in CONFIG_FIELDS},
+           "config_sources": None if sources is None else {k: sources[k] for k in CONFIG_FIELDS},
+           "plan": None, "steps": [], "design_check": design}
+    if ok and cfg is not None:
+        p = pf.plan(cfg)
+        doc["plan"] = {"out_dir": str(cfg.out_dir), "resume": cfg.resume, "agents": list(cfg.agents),
+                       "tasks": list(cfg.tasks), "zones": list(cfg.zones or []), "seeds": list(cfg.seeds),
+                       "reps": cfg.reps, "fault_rate": cfg.fault_rate, "faults": list(cfg.faults),
+                       "snapshot": None if cfg.snapshot is None else str(cfg.snapshot),
+                       "total_trials": p["total_trials"], "runs": p["runs"]}
+        doc["steps"] = plan_steps(cfg, breakdown=not a.no_breakdown, breakdown_csv=a.breakdown_csv, holm=a.holm)
+    return json.dumps(doc, ensure_ascii=False, indent=1, allow_nan=False) + "\n"
+
+
+def usage_error_json(message: str, exit_code: int = EXIT_USAGE) -> str:
+    return json.dumps({"schema": PLAN_SCHEMA, "draft": True, "warning": WARNING, "synthetic_note": SYNTHETIC_NOTE,
+                       "ok": False, "exit_code": exit_code, "error": message}, ensure_ascii=False, indent=1) + "\n"
+
+
+def _wants_json(argv: list[str]) -> bool:
+    """argparse 允許縮寫（--js 等於 --json）；本 CLI 只有 --json 以 --j 開頭。"""
+    return any(x.startswith("--j") and "--json".startswith(x.split("=", 1)[0]) for x in argv)
+
+
 class _Parser(argparse.ArgumentParser):
+    json_errors = False
+
     def error(self, message):
+        if self.json_errors:                  # --json 時 stdout 另給一份錯誤 JSON；stderr 與結束代碼照舊
+            print(usage_error_json(f"用法錯誤：{message}"), end="")
         self.print_usage(sys.stderr)
         print(f"用法錯誤：{message}", file=sys.stderr)
         sys.exit(EXIT_USAGE)
@@ -529,6 +592,9 @@ def _build_parser(for_config: bool = False) -> _Parser:
                     help=f"opt-in：另在輸出目錄產出 {BREAKDOWN_CSV}（result_breakdown 的分層／配對 CSV）；預設不產")
     ap.add_argument("--holm", action="store_true",
                     help="opt-in：報告配對比較附 Holm-Bonferroni 校正 p（沿用 result_breakdown；草稿）。不能和 --no-breakdown 併用")
+    ap.add_argument("--json", action="store_true",
+                    help="opt-in（草稿）：只能和 --dry-run 併用；stdout 改印機器可讀 JSON 計畫摘要（步驟、參數、config_source），"
+                         "不產生任何檔案；單獨使用是用法錯誤")
     if for_config:   # 個別參數自己寫的 default 不受 argument_default 影響，要逐一改掉
         for act in ap._actions:
             if act.dest != "help":
@@ -542,18 +608,25 @@ def main(argv: list[str] | None = None) -> int:
     pre.add_argument("--config", type=Path)
     known, _ = pre.parse_known_args(argv)
     sources = config_source = None
+    wants_json = _wants_json(argv)
     if known.config is None:
         ap = _build_parser()             # 沒給 --config：與原本完全相同
+        ap.json_errors = wants_json
         a = ap.parse_args(argv)
     else:
         ap = _build_parser(for_config=True)
+        ap.json_errors = wants_json
         cli = vars(ap.parse_args(argv))
         try:
             from_file, config_source = read_config_file(known.config)
         except ConfigError as e:
             print(f"設定檔錯誤（未執行任何步驟、未產生任何檔案）：{e}", file=sys.stderr)
+            if wants_json:
+                print(usage_error_json(f"設定檔錯誤：{e}"), end="")
             return EXIT_USAGE
         a, sources = merge_config(ap, cli, from_file)
+    if a.json and not a.dry_run:
+        ap.error("--json 只能和 --dry-run 一起用（目前只提供 dry-run 計畫的 JSON）")
     if a.holm and a.no_breakdown:
         ap.error("--holm 要附在報告的配對章節，不能和 --no-breakdown 一起用")
     try:
@@ -563,6 +636,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = pf.PreflightConfig(out_dir=a.out, seeds=seeds, reps=a.reps, fault_rate=a.fault_rate,
                              agents=pf._csv(a.agents), tasks=pf._csv(a.tasks), faults=pf._csv(a.faults),
                              zones=pf._csv(a.zones) if a.zones else None, snapshot=a.snapshot, resume=a.resume)
+    if a.json:
+        return _dry_run_json(cfg, a, sources, config_source)
     if sources is not None and a.dry_run:
         print(describe_effective_config(a, sources, known.config, config_source["sha256"]))
     result = pipeline(cfg, dry_run=a.dry_run, breakdown=not a.no_breakdown,
@@ -575,6 +650,29 @@ def main(argv: list[str] | None = None) -> int:
         print(f"流水線停在「{result.step}」步驟（結束代碼 {result.code}）：", file=sys.stderr)
         for r in result.reasons:
             print(f"  - {r}", file=sys.stderr)
+    return result.code
+
+
+def _dry_run_json(cfg: pf.PreflightConfig, a: argparse.Namespace, sources: dict | None,
+                  config_source: dict | None) -> int:
+    """--dry-run --json：跑同一個 pipeline(dry_run=True)，文字紀錄改收進清單不印；stdout 只印一份 JSON。"""
+    logs: list[str] = []
+    result = pipeline(cfg, dry_run=True, log=logs.append, breakdown=not a.no_breakdown,
+                      target_half_width=a.target_half_width, assumed_rate=a.assumed_rate,
+                      breakdown_csv=a.breakdown_csv, holm=a.holm,
+                      **({} if config_source is None else {"config_source": config_source}))
+    warnings = [line.strip()[len("注意："):] for line in logs if line.strip().startswith("注意：")]
+    resolved = design = None
+    if result.ok:
+        resolved = pf.resolve(cfg)                       # dry-run 已驗證通過；與 pipeline 內同一個計算
+        if a.target_half_width is not None:
+            design = design_check(resolved, a.target_half_width, a.assumed_rate)
+    else:
+        print(f"流水線停在「{result.step}」步驟（結束代碼 {result.code}）：", file=sys.stderr)
+        for r in result.reasons:
+            print(f"  - {r}", file=sys.stderr)
+    print(plan_json(result=result, cfg=resolved, a=a, warnings=warnings, config_source=config_source,
+                    sources=sources, design=design), end="")
     return result.code
 
 

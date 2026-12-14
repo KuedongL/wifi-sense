@@ -69,7 +69,7 @@ def cfg_dict(out: Path, snap: Path, **over) -> dict:
 # ── 欄位只對應既有參數、範例檔 ─────────────────────────────────────────────────
 
 def test_fields_are_exactly_existing_cli_params():
-    dests = {a.dest for a in fp._build_parser()._actions} - {"help", "dry_run", "config"}
+    dests = {a.dest for a in fp._build_parser()._actions} - {"help", "dry_run", "config", "json"}   # json：同 dry_run，是執行方式
     assert set(fp.CONFIG_FIELDS) == dests
 
 

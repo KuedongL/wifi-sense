@@ -12,7 +12,7 @@
 | `tasks/d1.json` | D1 任務定義：查詢某區等級，只讀 |
 | `tasks/d4.json` | D4 任務定義：判斷狀況並通知、開工單 |
 | `test_rule_baseline.py` | 以 dt-api 參考伺服器＋checker 驗收對照組 |
-| `test_cli_json_index.py` | `--json` 一致性（草稿）：6 個支援 `--json` 的 CLI 的 `--help` 都列出 `--json` 並標 opt-in 和草稿；README 索引表對應列有提到 `--json`；`--json` 一覽表的 schema 與程式常數相同；沒支援 `--json` 的 CLI 的 `--help` 不出現 `--json` |
+| `test_cli_json_index.py` | `--json` 一致性（草稿）：7 個支援 `--json` 的 CLI 的 `--help` 都列出 `--json` 並標 opt-in 和草稿；README 索引表對應列有提到 `--json`；`--json` 一覽表的 schema 與程式常數相同；沒支援 `--json` 的 CLI 的 `--help` 不出現 `--json` |
 | `test_cli_help.py` | CLI 一致性檢查：9 個 CLI 模組（含 `run_experiment` 的 3 個子指令）的 `--help`／`-h` 結束代碼 0、有 usage、stderr 為空；前後比對暫存目錄與 `src/`、`runs/`，確認沒有產生或改動檔案 |
 | `test_rule_baseline_json.py` | A0 CLI `--json` 驗收：離線 6 種狀況的摘要與 `decide()` 一致；預設 `--format json`／`md` 不變；`--json --format md` 回 4；`--out` 寫同一份摘要、不覆寫、在請求前檢查；壞 status（4 種）與壞任務檔回 3 並附錯誤 JSON、不留檔；用法錯誤（含縮寫）回 4 並附 JSON；真的啟動伺服器跑 D1／D4（沒有 Idempotency-Key）；連不上回 5；不附可否重試欄位；以腳本執行 |
 | `test_rule_baseline_cli.py` | A0 獨立 CLI 驗收：離線結果與 `decide()` 相同、壞 status／任務檔回 3、`--out` 不覆寫且在送出請求前就檢查、真的啟動伺服器跑 D1／D4（稽核紀錄沒有 Idempotency-Key、沒碰 admin、每個寫入只打一次）、連不上回 5、用法錯誤回 4 |
@@ -48,6 +48,7 @@
 | `test_pipeline_holm.py` | 流水線 Holm 驗收：預設報告不變、dry-run 顯示、單一代理標不適用、兩代理時與 `result_breakdown --holm` 輸出相同、與 `--no-breakdown` 衝突、失敗停在報告（40） |
 | `test_pipeline_csv.py` | 流水線 CSV 驗收：預設不產、`--breakdown-csv` 產出且內容同 `result_breakdown.to_csv`、每列含合成數字警語、dry-run 顯示、CSV 失敗停步回 41、續跑不覆寫 |
 | `test_design_check.py` | 設計檢查驗收：達標、未達標只警告不阻擋（結束代碼仍 0）、未啟用時輸出與指紋不變、dry-run 顯示、參數不合理在預檢擋下、報告附假設與警語 |
+| `test_pipeline_dryrun_json.py` | 流水線 `--dry-run --json` 驗收：JSON 欄位、計畫與步驟和 `pf.plan`、`design_check` 一致；有／無 `--config`（含 sha256 與欄位來源）；不產生任何檔案；單獨 `--json` 回 4 並附錯誤 JSON；預設 dry-run 輸出不變；壞輸入（預檢失敗回 10、壞設定檔與 seed 回 4）；嚴格 JSON；以腳本執行 |
 | `test_formal_pipeline.py` | 流水線驗收：dry-run 不產檔、小矩陣端到端（真的啟動伺服器）與續跑不覆寫、稽核不完整停下、指紋不符拒絕、各步結束代碼 |
 | `experiment_design.py` | 實驗設計估算（**草稿**）：由目標 Wilson 95% 半寬與預期成功率反推每組回合數；由 seeds×reps×區域×任務×代理算總回合與推估時長；印 reps 對照表。不執行回合 |
 | `test_experiment_design_json.py` | 估算 `--json` 驗收：文字輸出的開頭與段落不變；JSON 的輸入、目標反推、對照表、假設和函式算出的值一致；沒給目標或秒數時的空值；文字和 JSON 數字相同；壞輸入（8 種）回 4 並附錯誤 JSON；argparse 錯誤回 4；嚴格 JSON；以腳本執行不寫檔 |
@@ -72,12 +73,12 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `smoke_matrix.py` | 冒煙矩陣：A0 × D1/D4 × 4 組 FaultPlan | `--out`（預設 `runs/smoke/`）、`--snapshot`、`--zones`、`--reps` | summary 和 md 報告 | 0 成功；未攔截的例外回 1；argparse 用法錯誤回 2 |
 | `experiment_preflight.py` | 正式實驗前的檢查，產生 manifest | `--out`、`--seeds`、`--reps`、`--fault-rate` 等 | `manifest.json`（拒絕覆蓋既有結果）；`--json` 時 stdout 另印 JSON 摘要（manifest 照寫） | 0 通過；2 預檢失敗；argparse 用法錯誤也是 2 |
 | `experiment_design.py` | 估算 Wilson 半寬、回合數、時長 | `--p`、`--target-half-width`、`--seeds`、`--reps` 等 | stdout 對照表；`--json` 改印 JSON；不執行回合、不寫檔 | 0 成功、4 用法 |
-| `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，或用 `--config` 設定檔（CLI 優先）；可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`） | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
+| `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，或用 `--config` 設定檔（CLI 優先）；可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`）；`--json`（只能和 `--dry-run` 併用）只在 stdout 印 JSON 計畫、不產檔 | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
 | `result_audit.py` | 結果完整性稽核（只讀） | `--out`（目錄模式），或 `--manifest` 加 `--results`（檔案模式） | stdout 文字摘要；`--json` 不給路徑時改印摘要 JSON；可加 `--report`、`--json <路徑>`（不覆寫） | 0 完整、2 不完整、3 檔案錯誤、4 用法 |
 | `result_stats.py` | 依 (代理, 任務) 算成功率、Wilson 區間 | summary.json 或其所在目錄 | stdout md；`--json` 改輸出 JSON；可加 `--out`（不覆寫） | 0 成功、3 檔案／欄位錯誤、4 用法 |
 | `result_breakdown.py` | 分層、失敗原因、配對；可選 Holm 校正 | `--inputs`（summary）或 `--results`（results.jsonl，可加 `--summary`） | stdout 或 `--out` md；`--json` 改輸出 JSON（可和 `--holm`、`--csv` 併用）；可加 `--csv`（都不覆寫） | 0 成功、3 檔案錯誤、4 用法 |
 
-**`--json` 一覽（opt-in，草稿，待組員確認）**：下列 6 個 CLI 支援 `--json`。不加 `--json` 時，預設輸出和結束代碼都不變。JSON 開頭都有 `schema`、`draft`、`warning` 這幾欄，`warning` 是草稿警語，寫明合成數字不可當研究結果。`test_cli_json_index.py` 會檢查以下三件事：每個模組的 `--help` 有列出 `--json` 並標 opt-in 和草稿；上面索引表該列有提到 `--json`；這張表的 schema 名稱與程式裡的常數相同。
+**`--json` 一覽（opt-in，草稿，待組員確認）**：下列 7 個 CLI 支援 `--json`。不加 `--json` 時，預設輸出和結束代碼都不變。JSON 開頭都有 `schema`、`draft`、`warning` 這幾欄，`warning` 是草稿警語，寫明合成數字不可當研究結果。`test_cli_json_index.py` 會檢查以下三件事：每個模組的 `--help` 有列出 `--json` 並標 opt-in 和草稿；上面索引表該列有提到 `--json`；這張表的 schema 名稱與程式裡的常數相同。
 
 | 模組 | `--json` 的 schema | 備註 |
 |---|---|---|
@@ -87,6 +88,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `experiment_design.py` | `experiment_design.summary/1` | 只印 stdout，不寫檔 |
 | `experiment_preflight.py` | `experiment_preflight.summary/1` | manifest 照常寫入；失敗時 stdout 也有 JSON |
 | `rule_baseline.py` | `rule_baseline.summary/1` | `--out` 是印出並寫同一份；不可和 `--format md` 併用；不附可否重試欄位 |
+| `formal_pipeline.py` | `formal_pipeline.plan/1` | **只能和 `--dry-run` 併用**（單獨用回 4）；印 dry-run 計畫，不產生任何檔案 |
 
 結束代碼目前**並不一致**：較新的 CLI 都用「3 檔案錯誤、4 用法錯誤」；`run_experiment`、`smoke_matrix`、`experiment_preflight` 則沿用 argparse 的預設（用法錯誤回 2，其他錯誤回 1 或 2）。這次只記錄現況，沒有改，見待確認第 25 點。
 
@@ -407,7 +409,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - `out`、`snapshot`、`seeds`、`reps`、`fault_rate`、`agents`、`tasks`、`faults`、`zones`
     - `resume`、`no_breakdown`、`target_half_width`、`assumed_rate`、`breakdown_csv`、`holm`
     - 另外只允許 `_comment`，用來放草稿警語等說明，不影響設定。
-    - `--dry-run` 是執行方式，不收進設定檔，請在命令列給。
+    - `--dry-run` 是執行方式，不收進設定檔，請在命令列給。`--json` 也一樣。
     - 測試會確認這組欄位和解析器現有的參數完全一致。
   - 型別：
     - `seeds`：整數陣列或逗號字串；`agents`、`tasks`、`faults`、`zones`：字串陣列或逗號字串；`zones` 可以是 null。
@@ -445,6 +447,24 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
       - 欄位格式不對，例如不是物件、缺路徑或缺雜湊。
     - 路徑裡的反引號和換行會先換掉，避免弄壞 Markdown。
     - 這一行只說明報告的出處；報告裡的數字仍是合成資料，不可當研究結果。
+- **dry-run 計畫 JSON（opt-in `--dry-run --json`，草稿，待組員確認）**：
+  - 不加 `--json` 時，輸出、stderr 和結束代碼都和原本相同。我拿改版前的程式，對 9 組參數逐字比對過，包括一般 dry-run、加 `--holm`／`--breakdown-csv`／`--target-half-width`、`--config`（含 CLI 覆寫與壞設定檔）、快照不存在、故障率超界、LLM 代理、seed 不是整數。唯一的差異是用法錯誤時 usage 行多了 `[--json]`。
+  - `--json` **只能和 `--dry-run` 併用**。單獨用 `--json` 是用法錯誤，回 4，和既有用法錯誤相同。目前只提供計畫的 JSON，實際執行時的輸出不變。
+  ```bash
+  .venv/bin/python src/agent/formal_pipeline.py --config src/agent/configs/formal_example.json --dry-run --json
+  ```
+  - stdout 只印一份嚴格 JSON（`formal_pipeline.plan/1`），取代文字計畫、「最終生效設定」和「完成」那幾行。**不產生任何檔案**，有測試前後比對目錄。欄位依序是：
+    - 識別與警語：`schema`、`draft`、`warning`、`synthetic_note`（「合成數字不可當研究結果」）、`dry_run`。
+    - 結果：`ok`、`exit_code`、`failed_step`、`errors`、`warnings`（預檢的注意事項）。
+    - 設定：`config_source`（有 `--config` 時是路徑與 sha256，否則 null）、`effective_config`（最終生效的 15 個欄位）、`config_sources`（各欄位來自 CLI、設定檔還是預設；沒用 `--config` 時是 null）。
+    - `plan`：展開後的代理、任務、區域、seeds、reps、故障率、故障種類、快照、`total_trials`，以及各 seed 的子目錄與回合數。
+    - `steps`：預檢、執行、稽核、報告，以及 opt-in 的 CSV，各自的輸出位置；報告這一步會列出是否附分層，以及 Holm 是否開啟、是否適用。
+    - `design_check`：有給 `--target-half-width` 時附上，與 `design_check()` 的結果相同；沒給時是 null。
+  - 數字都取自既有的 `pf.resolve`、`pf.plan`、`design_check`，執行的也是同一個 `pipeline(dry_run=True)`，不另外計算。
+  - 失敗時：
+    - 預檢失敗照舊回 10，stderr 照舊列出原因；stdout 的 JSON 為 `ok: false`，並附上 `errors`。
+    - 用法錯誤和壞設定檔照舊回 4；stdout 另外印一份只含 `exit_code` 和 `error` 的 JSON。
+    - argparse 允許縮寫，`--js` 也算 `--json`。
 - **Holm 校正（opt-in，草稿）**：加 `--holm` 才在 `report.md` 的配對比較章節附上 Holm-Bonferroni 校正 p。預設不附，報告和原本相同。
   - 直接用 `result_breakdown` 原本的實作（`breakdown(..., holm_correction=True)`），比較族和缺失處理都相同，見下方 `result_breakdown` 章節。
   - 目前流水線只有 rule_baseline 一個代理，配對比較不適用。開 `--holm` 時，報告會在「配對比較：不適用」寫明 Holm 校正也不適用（m＝0），不會產生假的 p 值。
@@ -680,3 +700,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 34. 預檢 `--json`（`experiment_preflight`，草稿）：JSON 取代文字輸出，沒有提供兩者同時輸出；JSON 只摘錄 manifest 的部分欄位（不含 git、環境、雜湊），要不要全收；失敗沿用結束代碼 2，沒有改成其他 CLI 的 3／4；寫 manifest 時的 OS 錯誤沿用原本直接丟例外，沒有包成 JSON。這些待組員確認。合成數字不可當研究結果。
 
 35. A0 CLI `--json`（`rule_baseline`，草稿）：摘要只收部分欄位（不含 `evidence`、完整 `writes` 回應），要不要全收；`--json --format md` 目前當用法錯誤；`--json --out` 沿用「stdout 印、同時寫檔」，與其他 CLI 的 `--out`（寫檔、stdout 不印）不同；離線結果的 `zone`、`as_of` 取自 `evidence_ref`。這些待組員確認。摘要不附可否重試欄位。合成數字不可當研究結果。
+
+36. 流水線 dry-run JSON（`formal_pipeline --dry-run --json`，草稿）：`--json` 目前只能和 `--dry-run` 併用，實際執行時要不要也提供 JSON 摘要；schema 取名 `plan/1`，和其他 CLI 的 `summary/1` 不同；JSON 取代文字輸出，沒有提供兩者同時輸出；為了讓 `--json` 也算執行方式，`test_pipeline_config.py` 的欄位對照測試把 `json` 和 `dry_run` 一起排除。這些待組員確認。合成數字不可當研究結果。
