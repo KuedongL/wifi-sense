@@ -13,6 +13,7 @@
 | `tasks/d4.json` | D4 任務定義：判斷狀況並通知、開工單 |
 | `test_rule_baseline.py` | 以 dt-api 參考伺服器＋checker 驗收對照組 |
 | `test_cli_help.py` | CLI 一致性檢查：9 個 CLI 模組（含 `run_experiment` 的 3 個子指令）的 `--help`／`-h` 結束代碼 0、有 usage、stderr 為空；前後比對暫存目錄與 `src/`、`runs/`，確認沒有產生或改動檔案 |
+| `test_rule_baseline_json.py` | A0 CLI `--json` 驗收：離線 6 種狀況的摘要與 `decide()` 一致；預設 `--format json`／`md` 不變；`--json --format md` 回 4；`--out` 寫同一份摘要、不覆寫、在請求前檢查；壞 status（4 種）與壞任務檔回 3 並附錯誤 JSON、不留檔；用法錯誤（含縮寫）回 4 並附 JSON；真的啟動伺服器跑 D1／D4（沒有 Idempotency-Key）；連不上回 5；不附可否重試欄位；以腳本執行 |
 | `test_rule_baseline_cli.py` | A0 獨立 CLI 驗收：離線結果與 `decide()` 相同、壞 status／任務檔回 3、`--out` 不覆寫且在送出請求前就檢查、真的啟動伺服器跑 D1／D4（稽核紀錄沒有 Idempotency-Key、沒碰 admin、每個寫入只打一次）、連不上回 5、用法錯誤回 4 |
 | `run_experiment.py` | 實驗執行腳本（骨架，非 LLM）：每回合重啟伺服器、新資料庫、FaultPlan 故障、計時、JSONL 可續跑、checker 彙總 |
 | `test_run_experiment.py` | 以真的伺服器子行程驗收執行腳本 |
@@ -65,7 +66,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 
 | 模組 | 用途 | 主要輸入 | 主要輸出 | 結束代碼 |
 |---|---|---|---|---|
-| `rule_baseline.py` | A0 單次決策 | 離線：`--status`（status 回應 JSON）；連線：`--task`、`--zone`、`--base-url` | stdout 印 JSON 或 md；可加 `--out`（不覆寫） | 0 完成、3 壞輸入、4 用法、5 連不上伺服器 |
+| `rule_baseline.py` | A0 單次決策 | 離線：`--status`（status 回應 JSON）；連線：`--task`、`--zone`、`--base-url` | stdout 印 JSON 或 md；`--json` 改印精簡摘要；可加 `--out`（不覆寫） | 0 完成、3 壞輸入、4 用法、5 連不上伺服器 |
 | `run_experiment.py` | 執行回合、彙總 | `run`：`--snapshot`、`--out`；`summarize`、`stats`：`--out` | `results.jsonl`（可續跑）、`summary.json`、統計表 | 0 成功；錯誤時印訊息後回 1；argparse 用法錯誤回 2 |
 | `smoke_matrix.py` | 冒煙矩陣：A0 × D1/D4 × 4 組 FaultPlan | `--out`（預設 `runs/smoke/`）、`--snapshot`、`--zones`、`--reps` | summary 和 md 報告 | 0 成功；未攔截的例外回 1；argparse 用法錯誤回 2 |
 | `experiment_preflight.py` | 正式實驗前的檢查，產生 manifest | `--out`、`--seeds`、`--reps`、`--fault-rate` 等 | `manifest.json`（拒絕覆蓋既有結果）；`--json` 時 stdout 另印 JSON 摘要（manifest 照寫） | 0 通過；2 預檢失敗；argparse 用法錯誤也是 2 |
@@ -102,6 +103,31 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
   - 5：連不上伺服器。指 status 或任一筆寫入完全沒有 HTTP 回應；結果照樣輸出，A0 不重試。
 - 伺服器有回應但不是 200（例如注入的 5xx、429），屬於 A0 正常要回報的情況，結束代碼是 0，結果裡的 `action` 是 `error`。
 - 離線模式遇到不合規格的 status 時，CLI 回 3；`decide()` 本身遇到同樣情況則照舊回 `invalid_response`、不丟例外。
+- **機器可讀摘要（opt-in `--json`，草稿，待組員確認）**：
+  - 不加 `--json` 時，`--format json`／`md` 的輸出、`--out` 檔案、stderr 和結束代碼 0／3／4／5 都不變。我拿改版前的程式，對 8 組參數逐字比對過，包括離線、壞 status、缺檔、`--out` 已存在、D2 任務檔、連不上伺服器。唯一的差異是用法錯誤時 usage 行多了 `[--json]`。
+  - 加 `--json`：stdout **只印一份精簡摘要**，取代 `--format` 的輸出。完整結果仍可不加 `--json` 取得。
+  ```bash
+  .venv/bin/python src/agent/rule_baseline.py --status status.json --json [--out a0_summary.json]
+  .venv/bin/python src/agent/rule_baseline.py --task src/agent/tasks/d4.json --zone canteen --base-url http://127.0.0.1:8000 --json
+  ```
+  - 欄位依序是：
+    - 識別與警語：`schema`（`rule_baseline.summary/1`）、`draft`、`warning`、`synthetic_note`（「合成數字不可當研究結果」）。
+    - 結果：`exit_code`、`error`（成功時為 null）。
+    - 執行資訊：`mode`、`task`、`zone`、`source`（連線模式是 base URL，離線模式是 status 檔路徑）。
+    - `decision`：`action`、`grade`、`suspected_cause`、`reason`、`as_of`、`http_status`、`claimed_success`、`writes_ok`。
+    - `writes`：每筆有 `kind`、`http_status`、`ok`。
+    - `unreachable`。
+    - 數值直接取自 `decide`／`run_a0` 的結果，不另判斷。離線結果沒有 `zone`、`as_of` 欄位時，改取 `evidence_ref` 裡的值。
+    - **刻意不附「可否重試」欄位**，A0 本身也不重試。
+  - 和其他旗標的組合：
+    - `--json --format json`：輸出仍是摘要。
+    - `--json --format md`：用法錯誤（4）。
+    - `--json --out`：沿用原本「stdout 印、同時寫檔」的做法，檔案內容與 stdout 是同一份摘要，仍不覆寫，也仍在送出任何請求之前就先檢查。會先寫檔再印 stdout，所以 stdout 永遠只有一份 JSON。
+  - 壞輸入回 3、用法錯誤回 4、連不上伺服器回 5，結束代碼都沒改，stderr 也照舊。加 `--json` 時，stdout 另外印一份可解析的 JSON：
+    - 3 和 4 時，`error` 寫明原因，`decision` 為 null。
+    - 5 時，`unreachable` 為 true，並照實附上結果。
+    - 壞輸入時不寫 `--out` 檔。
+    - argparse 允許縮寫，`--js` 也算 `--json`。
 
 ## CI：GitHub Actions 自動測試（草稿，待組員確認）
 
@@ -640,3 +666,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 33. 估算 `--json`（`experiment_design`，草稿）：JSON 會取代文字輸出，沒有提供兩者同時輸出；這支程式沒有 `--out`，要不要加寫檔選項；壞輸入沿用結束代碼 4，沒有像其他 CLI 一樣改用 3。這些待組員確認。預期成功率是假設不是結果，合成數字不可當研究結果。
 
 34. 預檢 `--json`（`experiment_preflight`，草稿）：JSON 取代文字輸出，沒有提供兩者同時輸出；JSON 只摘錄 manifest 的部分欄位（不含 git、環境、雜湊），要不要全收；失敗沿用結束代碼 2，沒有改成其他 CLI 的 3／4；寫 manifest 時的 OS 錯誤沿用原本直接丟例外，沒有包成 JSON。這些待組員確認。合成數字不可當研究結果。
+
+35. A0 CLI `--json`（`rule_baseline`，草稿）：摘要只收部分欄位（不含 `evidence`、完整 `writes` 回應），要不要全收；`--json --format md` 目前當用法錯誤；`--json --out` 沿用「stdout 印、同時寫檔」，與其他 CLI 的 `--out`（寫檔、stdout 不印）不同；離線結果的 `zone`、`as_of` 取自 `evidence_ref`。這些待組員確認。摘要不附可否重試欄位。合成數字不可當研究結果。

@@ -23,6 +23,8 @@ client 只要有 get(url, headers=) 與 post(url, headers=, json=)，回傳物�
   # 連伺服器：依任務檔（tasks/d1.json、tasks/d4.json）跑 run_d1／run_d4 各一次，只帶 Authorization
   .venv/bin/python src/agent/rule_baseline.py --task src/agent/tasks/d4.json --zone canteen \
       --base-url http://127.0.0.1:8000 [--format md] [--out a0.json]
+  # opt-in（草稿）：stdout 改印一份精簡的機器可讀摘要（rule_baseline.summary/1）；結束代碼不變
+  .venv/bin/python src/agent/rule_baseline.py --status status.json --json [--out a0_summary.json]
 結束代碼：0 完成；3 壞輸入（檔案、任務檔、status 不合規格、--out 已存在）；4 用法錯誤；5 連不上伺服器。
 """
 
@@ -285,14 +287,53 @@ def render_md(doc: dict) -> str:
     return "\n".join(lines)
 
 
+JSON_SCHEMA = "rule_baseline.summary/1"
+SYNTHETIC_NOTE = "合成數字不可當研究結果"
+
+
+def _summary_doc(exit_code: int, *, error: str | None = None, doc: dict | None = None,
+                 unreachable: bool = False) -> dict:
+    """opt-in --json（草稿）：只摘錄既有結果（decide／run_a0 的輸出），不另判斷。
+    刻意不附「可否重試」之類欄位（A0 不重試；錯誤不附可否重試）。"""
+    r = doc["result"] if doc else {}
+    ref = r.get("evidence_ref") if isinstance(r.get("evidence_ref"), dict) else {}
+    out = {"schema": JSON_SCHEMA, "draft": True, "warning": CLI_WARNING, "synthetic_note": SYNTHETIC_NOTE,
+           "exit_code": exit_code, "error": error,
+           "mode": doc["mode"] if doc else None, "task": doc.get("task") if doc else None,
+           "zone": (r.get("zone") or ref.get("zone") or doc.get("zone")) if doc else None,
+           "source": (doc.get("base_url") if doc["mode"] == "server" else doc.get("status_file")) if doc else None,
+           "decision": None, "writes": [], "unreachable": unreachable}
+    if doc:
+        out["decision"] = {**{k: r.get(k) for k in ("action", "grade", "suspected_cause", "reason")},
+                           "as_of": r.get("as_of", ref.get("as_of")),
+                           **{k: r.get(k) for k in ("http_status", "claimed_success", "writes_ok")}}
+        out["writes"] = [{"kind": w.get("kind"), "http_status": w.get("http_status"), "ok": w.get("ok")}
+                         for w in r.get("writes", [])]
+    return out
+
+
+def summary_json(exit_code: int, **kw) -> str:
+    return json.dumps(_summary_doc(exit_code, **kw), ensure_ascii=False, indent=1, allow_nan=False) + "\n"
+
+
+def _wants_json(argv: list[str]) -> bool:
+    """argparse 允許縮寫（--js 等於 --json）；本 CLI 只有 --json 以 --j 開頭。"""
+    return any(x.startswith("--j") and "--json".startswith(x.split("=", 1)[0]) for x in argv)
+
+
 class _Parser(argparse.ArgumentParser):
+    json_errors = False
+
     def error(self, message):
+        if self.json_errors:                       # --json 時 stdout 另給一份錯誤 JSON；stderr 與結束代碼照舊
+            print(summary_json(EXIT_USAGE, error=f"用法錯誤：{message}"), end="")
         self.print_usage(sys.stderr)
         print(f"用法錯誤：{message}", file=sys.stderr)
         sys.exit(EXIT_USAGE)
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
     ap = _Parser(description="固定規則對照組 A0 的獨立 CLI（草稿；不用語言模型）。"
                              "結束代碼 0 完成、3 壞輸入、4 用法錯誤、5 連不上伺服器")
     ap.add_argument("--status", type=Path, help="離線模式：一份 GET /v1/zones/{zone}/status 的回應 JSON，只跑 validate＋decide")
@@ -301,9 +342,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--base-url", help="連線模式：dt-api 伺服器位址，例如 http://127.0.0.1:8000")
     ap.add_argument("--token", default=DEFAULT_TOKEN, help="Authorization Bearer token（預設開發用 token）")
     ap.add_argument("--timeout", type=float, default=30.0, help="每個請求的逾時秒數")
-    ap.add_argument("--format", choices=("json", "md"), default="json", help="輸出格式，預設 json")
+    ap.add_argument("--format", choices=("json", "md"), help="輸出格式，預設 json（完整結果）")
     ap.add_argument("--out", type=Path, help="另把輸出寫到這個路徑（已存在就拒絕，不覆寫）")
+    ap.add_argument("--json", action="store_true",
+                    help="opt-in（草稿）：stdout 改印精簡的機器可讀摘要（取代 --format 的輸出；不可與 --format md 併用）；"
+                         "--out 寫入同一份摘要；結束代碼不變")
+    ap.json_errors = _wants_json(argv)
     a = ap.parse_args(argv)
+    if a.json and a.format == "md":
+        ap.error("--json 與 --format md 不能同時使用")
+    fmt = a.format or "json"
     online = any(x is not None for x in (a.task, a.zone, a.base_url))
     if (a.status is not None) == online:
         ap.error("--status（離線）與 --task/--zone/--base-url（連線）要擇一使用")
@@ -317,6 +365,8 @@ def main(argv: list[str] | None = None) -> int:
             ap.error("--timeout 必須大於 0")
     if a.out is not None and a.out.exists():   # 先檢查，避免已經對伺服器寫入才發現不能存檔
         print(f"壞輸入：{a.out} 已存在，不覆寫", file=sys.stderr)
+        if a.json:
+            print(summary_json(EXIT_BAD_INPUT, error=f"壞輸入：{a.out} 已存在，不覆寫"), end="")
         return EXIT_BAD_INPUT
     try:
         if online:
@@ -329,8 +379,12 @@ def main(argv: list[str] | None = None) -> int:
                    "status_file": str(a.status), "result": decide_offline(a.status)}
     except CliInputError as e:
         print(f"壞輸入：{e}", file=sys.stderr)
+        if a.json:
+            print(summary_json(EXIT_BAD_INPUT, error=f"壞輸入：{e}"), end="")
         return EXIT_BAD_INPUT
-    text = render_md(doc) if a.format == "md" else json.dumps(doc, ensure_ascii=False, indent=1) + "\n"
+    if a.json:
+        return _emit_json(a, doc, online)
+    text = render_md(doc) if fmt == "md" else json.dumps(doc, ensure_ascii=False, indent=1) + "\n"
     print(text, end="")
     if a.out is not None:
         try:
@@ -346,6 +400,30 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_UNREACHABLE
     print(f"⚠️ {CLI_WARNING}", file=sys.stderr)
     return EXIT_OK
+
+
+def _emit_json(a, doc: dict, online: bool) -> int:
+    """--json：先寫 --out（若有）再印 stdout，確保 stdout 只有一份 JSON；結束代碼判定與文字模式相同。"""
+    unreachable = online and _unreachable(doc["result"])
+    code = EXIT_UNREACHABLE if unreachable else EXIT_OK
+    text = summary_json(code, doc=doc, unreachable=unreachable)
+    if a.out is not None:
+        try:
+            a.out.parent.mkdir(parents=True, exist_ok=True)
+            with open(a.out, "x", encoding="utf-8") as f:
+                f.write(text)
+        except FileExistsError:
+            msg = f"壞輸入：{a.out} 已存在，不覆寫"
+            print(msg, file=sys.stderr)
+            print(summary_json(EXIT_BAD_INPUT, error=msg, doc=doc, unreachable=unreachable), end="")
+            return EXIT_BAD_INPUT
+    print(text, end="")
+    if unreachable:
+        print(f"連不上伺服器 {a.base_url}：{doc['result'].get('reason') or '寫入時連線失敗'}"
+              f"（結果仍已輸出，A0 不重試）。⚠️ {CLI_WARNING}", file=sys.stderr)
+    else:
+        print(f"⚠️ {CLI_WARNING}", file=sys.stderr)
+    return code
 
 
 if __name__ == "__main__":
