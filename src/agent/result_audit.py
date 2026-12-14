@@ -19,6 +19,8 @@
 用法（在專案根目錄）：
   .venv/bin/python src/agent/result_audit.py --out runs/formal_a0
   .venv/bin/python src/agent/result_audit.py --out runs/formal_a0 --json runs/formal_a0/audit.json
+  # opt-in（草稿）：--json 不給路徑時，stdout 改印機器可讀的稽核摘要 JSON（不印文字摘要），結束代碼不變
+  .venv/bin/python src/agent/result_audit.py --out runs/formal_a0 --json
   # 檔案模式（草稿）：直接指定 manifest 與 results.jsonl；--report 另存文字摘要（不覆寫）
   .venv/bin/python src/agent/result_audit.py --manifest runs/formal_a0/preflight_manifest.json \
       --results runs/formal_a0/seed0/results.jsonl runs/formal_a0/seed1/results.jsonl --report audit.txt
@@ -263,6 +265,30 @@ def format_summary(result: dict, limit: int = 10) -> str:
     return "\n".join(lines)
 
 
+SUMMARY_SCHEMA = "result_audit.summary/1"
+EXIT_MEANINGS = {str(EXIT_COMPLETE): "完整", str(EXIT_INCOMPLETE): "不完整",
+                 str(EXIT_FILE_ERROR): "檔案錯誤", str(EXIT_USAGE): "用法錯誤"}
+_STDOUT = object()   # --json 不給路徑
+
+
+def summary_json(result: dict) -> dict:
+    """機器可讀稽核摘要（草稿）：規劃總數、done 與各類問題計數、結束代碼與其意義。只取 result 既有的數字，不另算。"""
+    c = result["counts"]
+    code = EXIT_COMPLETE if result["complete"] else EXIT_INCOMPLETE
+    return {"schema": SUMMARY_SCHEMA, "draft": True, "warning": WARNING,
+            "mode": result.get("mode", "dir"), "manifest": result["manifest"],
+            "config_fingerprint": result.get("config_fingerprint"),
+            "complete": result["complete"], "exit_code": code, "exit_codes": EXIT_MEANINGS,
+            "counts": {"planned": c["expected"], "done": c["done"], "records": c["records"],
+                       "retried": c["retried"], **{k: c[k] for k in ISSUE_KINDS}}}
+
+
+def error_json(message: str) -> dict:
+    """--json 印到 stdout 時，檔案錯誤也給一份 JSON（只有原因，不附其他判斷）。"""
+    return {"schema": SUMMARY_SCHEMA, "draft": True, "warning": WARNING, "complete": None,
+            "exit_code": EXIT_FILE_ERROR, "exit_codes": EXIT_MEANINGS, "error": message}
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):                 # 用法錯誤：與「不完整（2）」區分
         self.print_usage(sys.stderr)
@@ -276,23 +302,33 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--results", nargs="+", type=Path,
                     help="檔案模式：直接指定 results.jsonl（可多個；seed 由所在目錄 seed<k> 推得），須搭配 --manifest")
     ap.add_argument("--manifest", type=Path, help=f"指定 manifest；目錄模式預設取 --out 裡最新的 {pf.MANIFEST_NAME}")
-    ap.add_argument("--json", type=Path, help="另把結構化結果寫到這個路徑（已存在就拒絕，不覆寫）")
+    ap.add_argument("--json", type=Path, nargs="?", const=_STDOUT,
+                    help="給路徑：另把結構化結果（含 summary）寫到這個路徑（已存在就拒絕，不覆寫）；"
+                         "不給路徑（opt-in，草稿）：stdout 改印機器可讀稽核摘要 JSON，結束代碼不變")
     ap.add_argument("--report", type=Path, help="另把文字稽核摘要（含全部明細）寫到這個路徑（已存在就拒絕，不覆寫）")
     a = ap.parse_args(argv)
     if (a.out is None) == (a.results is None):
         ap.error("--out（目錄模式）與 --results（檔案模式）要擇一提供")
     if a.results is not None and a.manifest is None:
         ap.error("檔案模式（--results）必須用 --manifest 指定 manifest")
-    if a.out is not None and not a.out.is_dir():
-        print(f"檔案錯誤：輸出目錄不存在：{a.out}", file=sys.stderr)
+    to_stdout = a.json is _STDOUT
+    json_path = None if to_stdout else a.json
+
+    def file_error(message: str) -> int:
+        print(f"檔案錯誤：{message}", file=sys.stderr)
+        if to_stdout:
+            print(json.dumps(error_json(message), ensure_ascii=False, indent=1))
         return EXIT_FILE_ERROR
+
+    if a.out is not None and not a.out.is_dir():
+        return file_error(f"輸出目錄不存在：{a.out}")
     try:
         result = audit(a.out, a.manifest) if a.out is not None else audit_files(a.manifest, a.results)
     except AuditFileError as e:
-        print(f"檔案錯誤：{e}", file=sys.stderr)
-        return EXIT_FILE_ERROR
-    print(format_summary(result))
-    writes = [(a.json, lambda: json.dumps(result, ensure_ascii=False, indent=1)),
+        return file_error(str(e))
+    if not to_stdout:                       # 預設：與原本相同，先印文字摘要
+        print(format_summary(result))
+    writes = [(json_path, lambda: json.dumps({**result, "summary": summary_json(result)}, ensure_ascii=False, indent=1)),
               (a.report, lambda: format_summary(result, limit=10**9) + "\n")]
     for path, render in writes:
         if path is None:
@@ -302,11 +338,11 @@ def main(argv: list[str] | None = None) -> int:
             with open(path, "x", encoding="utf-8") as f:
                 f.write(render())
         except FileExistsError:
-            print(f"檔案錯誤：{path} 已存在，不覆寫", file=sys.stderr)
-            return EXIT_FILE_ERROR
+            return file_error(f"{path} 已存在，不覆寫")
         except OSError as e:
-            print(f"檔案錯誤：無法寫入 {path}：{e}", file=sys.stderr)
-            return EXIT_FILE_ERROR
+            return file_error(f"無法寫入 {path}：{e}")
+    if to_stdout:                           # 檔案都寫好才印，stdout 只會有一份 JSON
+        print(json.dumps(summary_json(result), ensure_ascii=False, indent=1))
     return EXIT_COMPLETE if result["complete"] else EXIT_INCOMPLETE
 
 

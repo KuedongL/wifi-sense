@@ -26,6 +26,7 @@
 | `test_experiment_preflight.py` | 預檢驗收：正常、未知／未定義任務、重複組合、故障率超界、拒絕覆蓋、續跑、雜湊、警語、CLI 結束代碼 |
 | `result_audit.py` | 實驗結果完整性稽核（**草稿**）：對照預檢 manifest 檢查缺漏、重複、多餘、壞行、欄位缺失、設定不符；只讀不改 |
 | `test_result_audit_cli.py` | 稽核 CLI 補齊驗收：檔案模式與目錄模式結果一致、六類問題計數與明細、未給的 seed 算缺漏、規劃外 seed 算多餘、`--report`／`--json` 不覆寫、缺檔與壞 manifest 回 3、不完整回 2、用法錯誤回 4、直接以腳本執行 |
+| `test_result_audit_json.py` | 稽核 `--json` 摘要驗收：不加時文字輸出逐字不變、stdout 只有一份 JSON、六類計數與結束代碼對照、兩種模式計數相同、`--json <路徑>` 原有欄位不變並多 `summary`、不覆寫、壞輸入回 3 並附錯誤 JSON、用法錯誤回 4、直接以腳本執行 |
 | `test_result_audit.py` | 稽核驗收：完整、缺漏、重跑、重複、多餘、壞行、欄位缺失、設定不符、結束代碼 0/2/3/4 |
 | `test_require_preflight.py` | `run_experiment --require-preflight` 驗收：指紋不符拒絕、未加旗標不受影響，以及預檢→執行→稽核整條鏈 |
 | `formal_pipeline.py` | 正式實驗流水線（**草稿**）：一個指令依序做預檢→執行→稽核→報告，全部寫進同一個輸出目錄；任一步失敗就停下並用不同結束代碼回報；`--dry-run` 只印計畫；LLM 代理只預留介面 |
@@ -66,7 +67,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `experiment_preflight.py` | 正式實驗前的檢查，產生 manifest | `--out`、`--seeds`、`--reps`、`--fault-rate` 等 | `manifest.json`（拒絕覆蓋既有結果） | 0 通過；2 預檢失敗；argparse 用法錯誤也是 2 |
 | `experiment_design.py` | 估算 Wilson 半寬、回合數、時長 | `--p`、`--target-half-width`、`--seeds`、`--reps` 等 | stdout 對照表；不執行回合 | 0 成功、4 用法 |
 | `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，或用 `--config` 設定檔（CLI 優先）；可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`） | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
-| `result_audit.py` | 結果完整性稽核（只讀） | `--out`（目錄模式），或 `--manifest` 加 `--results`（檔案模式） | stdout 摘要；可加 `--report`、`--json`（不覆寫） | 0 完整、2 不完整、3 檔案錯誤、4 用法 |
+| `result_audit.py` | 結果完整性稽核（只讀） | `--out`（目錄模式），或 `--manifest` 加 `--results`（檔案模式） | stdout 文字摘要；`--json` 不給路徑時改印摘要 JSON；可加 `--report`、`--json <路徑>`（不覆寫） | 0 完整、2 不完整、3 檔案錯誤、4 用法 |
 | `result_stats.py` | 依 (代理, 任務) 算成功率、Wilson 區間 | summary.json 或其所在目錄 | stdout md；可加 `--out`（不覆寫） | 0 成功、3 檔案／欄位錯誤、4 用法 |
 | `result_breakdown.py` | 分層、失敗原因、配對；可選 Holm 校正 | `--inputs`（summary）或 `--results`（results.jsonl，可加 `--summary`） | stdout 或 `--out` md；可加 `--csv`（都不覆寫） | 0 成功、3 檔案錯誤、4 用法 |
 
@@ -260,6 +261,28 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - 稽核規則和目錄模式共用同一段程式（`_audit_seed`），口徑相同，有測試確認兩種模式的結果一致。
     - 目錄模式另外會掃描輸出目錄裡規劃外位置的 results.jsonl；檔案模式只看指定的檔。
   - `--report <檔>`：兩種模式都能用，把文字摘要寫成檔，而且列出**全部**明細，畫面上每類最多列 10 項。`--json` 照舊。兩者都是檔案已存在就拒絕、不覆寫。
+- **機器可讀稽核摘要（opt-in `--json`，草稿，待組員確認）**：
+  - 原本 `--json <路徑>` 就有，會把完整結果寫成檔。這次的做法是：**`--json` 不給路徑**時，stdout 改印一份摘要 JSON，不印文字摘要；給路徑時照原本的做法寫檔。
+  - 不加 `--json` 時，文字輸出和結束代碼都和原本相同，有測試逐字比對。
+  ```bash
+  .venv/bin/python src/agent/result_audit.py --out runs/formal_a0 --json       # stdout 只有一份 JSON
+  ```
+  - 摘要欄位：
+    - 基本資訊：`schema`（`result_audit.summary/1`）、`draft`、`warning`（合成數字不可當研究結果）、`mode`（dir／files）、`manifest`、`config_fingerprint`。
+    - 判定：`complete`、`exit_code`，以及 `exit_codes` 對照表（0 完整、2 不完整、3 檔案錯誤、4 用法錯誤）。
+    - `counts`：
+      - `planned`（規劃回合數）、`done`、`records`、`retried`。
+      - 六類問題：`missing`、`duplicates`、`extra`、`bad_lines`、`missing_fields`、`mismatched`。
+  - 數字都直接取自原本的稽核結果，不另外計算；有測試確認目錄模式和檔案模式得到的計數相同。
+  - **結束代碼不變**：完整回 0，不完整回 2。
+  - 檔案錯誤回 3：
+    - stderr 照舊印原因。
+    - 加 `--json` 時，stdout 也印一份只有 `exit_code: 3` 和 `error` 的 JSON，`complete` 為 null；不附其他判斷。
+    - `--report` 或 `--json <路徑>` 的目標已存在時，同樣回 3。
+    - 檔案都寫好才印摘要，所以 stdout 不會先出現一份「成功」再報錯。
+  - 用法錯誤照舊回 4，由 argparse 印到 stderr。
+  - `--json <路徑>` 的檔案多了一個 `summary` 欄位，內容和上面的摘要相同；原有欄位不變，仍然不覆寫既有檔案。
+  - 注意：稽核的 `--out` 是**輸入**的實驗目錄，不是輸出檔；輸出檔的不覆寫規則套用在 `--json <路徑>` 和 `--report`。
   - 為什麼不用 `--out` 寫摘要：原本的 CLI 已經用 `--out` 表示輸出目錄，`formal_pipeline` 和既有用法都依賴這個意思，改掉會破壞預設行為，所以摘要檔改用 `--report`。
   - 結束代碼：0 完整；2 不完整（有缺漏等問題）；3 檔案錯誤；4 用法錯誤。
     - 3 包括：找不到或讀不了 manifest、manifest 缺 config 或區域、指定的 results 檔不存在、推不出 seed、兩個檔對到同一個 seed、報告檔已存在。
@@ -524,3 +547,9 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     這些待組員確認。合成數字不可當研究結果。
 
 29. 報告顯示設定檔來源（`report.md`，草稿）：目前只顯示路徑和 SHA-256；要不要另外列出 `resolved`（絕對路徑）；續跑後報告只顯示當次 manifest 的來源，要不要把先前幾次的來源也列出。這些待組員確認。合成數字不可當研究結果。
+
+30. 稽核 `--json` 摘要（`result_audit`，草稿）：
+    - 原本 `--json <路徑>` 已經是寫檔，所以這次用「`--json` 不給路徑就印到 stdout」來區分。要不要改成另一個旗標名稱，例如 `--summary-json`。
+    - `--json <路徑>` 的檔案新增了 `summary` 欄位，這樣是否可以接受。
+    - 檔案錯誤時 stdout 也印錯誤 JSON；用法錯誤（4）則沒有 JSON。這樣的區分是否合適。
+    這些待組員確認。合成數字不可當研究結果。
