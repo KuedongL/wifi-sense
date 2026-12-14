@@ -106,7 +106,7 @@ def check_reserved(cfg: pf.PreflightConfig) -> list[str]:
     return [f"代理 {bad} 是預留給 LLM 的介面，尚未實作（目前規定先不做 LLM）；請用 rule_baseline"] if bad else []
 
 
-def describe_plan(cfg: pf.PreflightConfig, breakdown_csv: bool = False) -> str:
+def describe_plan(cfg: pf.PreflightConfig, breakdown_csv: bool = False, holm: bool = False) -> str:
     c = pf.resolve(cfg)
     p = pf.plan(c)
     lines = [f"⚠️ {WARNING}",
@@ -118,6 +118,10 @@ def describe_plan(cfg: pf.PreflightConfig, breakdown_csv: bool = False) -> str:
     lines += ["步驟：", f"  1. 預檢 → {c.out_dir / pf.MANIFEST_NAME}",
               "  2. 執行（每個 seed 先比對 manifest 指紋）→ seed<k>/results.jsonl",
               f"  3. 稽核 → {AUDIT_JSON}、{AUDIT_TXT}", f"  4. 報告 → {REPORT_NAME}（預設附分層與時長，--no-breakdown 可關）"]
+    if holm:
+        n_agents = len(set(c.agents))
+        lines.append("  　 報告的配對比較附 Holm-Bonferroni 校正 p（opt-in，草稿）" +
+                     ("" if n_agents >= 2 else f"；本次只有 {n_agents} 個代理，配對不適用，報告會標明 Holm 校正不適用"))
     if breakdown_csv:
         lines.append(f"  5. 分層／配對 CSV（opt-in）→ {c.out_dir / BREAKDOWN_CSV}（已存在就另存 .1，不覆寫）")
     return "\n".join(lines)
@@ -170,9 +174,12 @@ def design_section(dc: dict) -> str:
     return "\n".join(lines)
 
 
-def _breakdown_result(out_dir: Path, seeds, agents) -> dict:
+def _breakdown_result(out_dir: Path, seeds, agents, holm: bool = False) -> dict:
     paths = [out_dir / f"seed{s}" / "summary.json" for s in seeds]
-    return rb.breakdown(paths, tuple(agents[:2]) if len(set(agents)) >= 2 else None)
+    pair = tuple(agents[:2]) if len(set(agents)) >= 2 else None
+    if holm and pair:   # opt-in；沿用 result_breakdown 的 Holm 實作
+        return rb.breakdown(paths, pair, holm_correction=True)
+    return rb.breakdown(paths, pair)
 
 
 def breakdown_csv_text(out_dir: Path, seeds, agents) -> str:
@@ -180,12 +187,17 @@ def breakdown_csv_text(out_dir: Path, seeds, agents) -> str:
     return "\ufeff" + rb.to_csv(_breakdown_result(out_dir, seeds, agents))
 
 
-def breakdown_section(out_dir: Path, seeds, agents) -> str:
-    """把 result_breakdown 的結果接在報告後面（標題降一級）。單一代理時配對標「不適用」。"""
-    res = _breakdown_result(out_dir, seeds, agents)
+def breakdown_section(out_dir: Path, seeds, agents, holm: bool = False) -> str:
+    """把 result_breakdown 的結果接在報告後面（標題降一級）。單一代理時配對標「不適用」。
+
+    holm=True（opt-in）時配對章節附 Holm-Bonferroni 校正 p；單一代理時另註明校正也不適用。
+    """
+    res = _breakdown_result(out_dir, seeds, agents, holm=holm)
     if len(set(agents)) < 2:
         res["pair_na"] = (f"本次只有 {len(set(agents))} 個代理（{', '.join(sorted(set(agents)))}），沒有可配對的對象；"
                           "配對比較要等 A1–A3 加入後才適用")
+        if holm:
+            res["pair_na"] += "。已開啟 --holm，但沒有配對 p 值，Holm-Bonferroni 校正同樣不適用（m＝0）"
     return rb.render_markdown(res, title="分層、失敗原因、配對與時長（草稿）", base_level=2)
 
 
@@ -206,9 +218,12 @@ def build_report(out_dir: Path, manifest_path: Path, manifest: dict, audit: dict
 
 def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[str], None] = print,
              now=None, breakdown: bool = True, target_half_width: float | None = None,
-             assumed_rate: float = DEFAULT_ASSUMED_RATE, breakdown_csv: bool = False) -> PipelineResult:
+             assumed_rate: float = DEFAULT_ASSUMED_RATE, breakdown_csv: bool = False,
+             holm: bool = False) -> PipelineResult:
     outputs: dict[str, str] = {}
     errors = check_reserved(cfg)
+    if holm and not breakdown:
+        errors.append("--holm 要附在報告的配對章節，不能和 --no-breakdown 一起用")
     if cfg.snapshot is None or not (cfg.snapshot / "manifest.json").exists() \
             or not (cfg.snapshot / "oracle.json").exists():
         errors.append(f"快照目錄不完整或不存在：{cfg.snapshot}（需要 manifest.json 與 oracle.json）")
@@ -231,7 +246,7 @@ def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[s
             return _fail(EXIT_PREFLIGHT, "預檢", [f"設計檢查參數不合理：{e}"], outputs)
         log("  " + describe_design_check(dc).replace("\n", "\n  "))
     if dry_run:
-        log(describe_plan(cfg, breakdown_csv=breakdown_csv))
+        log(describe_plan(cfg, breakdown_csv=breakdown_csv, holm=holm))
         log("--dry-run：只印計畫，沒有產生任何檔案。")
         return PipelineResult(EXIT_OK, None, [], outputs)
     try:
@@ -289,7 +304,7 @@ def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[s
         if dc is not None:
             text += "\n" + design_section(dc)
         if breakdown:
-            text += "\n" + breakdown_section(cfg.out_dir, cfg.seeds, _agents_for_runner(cfg.agents))
+            text += "\n" + breakdown_section(cfg.out_dir, cfg.seeds, _agents_for_runner(cfg.agents), holm=holm)
         outputs["report"] = str(write_new(cfg.out_dir / REPORT_NAME, text))
     except Exception as e:  # noqa: BLE001
         return _fail(EXIT_REPORT, "報告", [f"{type(e).__name__}: {e}"], outputs)
@@ -333,7 +348,11 @@ def main(argv: list[str] | None = None) -> int:
                     help=f"設計檢查用的假設成功率（不是結果），預設 {DEFAULT_ASSUMED_RATE}（最保守）")
     ap.add_argument("--breakdown-csv", action="store_true",
                     help=f"opt-in：另在輸出目錄產出 {BREAKDOWN_CSV}（result_breakdown 的分層／配對 CSV）；預設不產")
+    ap.add_argument("--holm", action="store_true",
+                    help="opt-in：報告配對比較附 Holm-Bonferroni 校正 p（沿用 result_breakdown；草稿）。不能和 --no-breakdown 併用")
     a = ap.parse_args(argv)
+    if a.holm and a.no_breakdown:
+        ap.error("--holm 要附在報告的配對章節，不能和 --no-breakdown 一起用")
     try:
         seeds = tuple(int(x) for x in pf._csv(a.seeds))
     except ValueError:
@@ -343,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
                              zones=pf._csv(a.zones) if a.zones else None, snapshot=a.snapshot, resume=a.resume)
     result = pipeline(cfg, dry_run=a.dry_run, breakdown=not a.no_breakdown,
                       target_half_width=a.target_half_width, assumed_rate=a.assumed_rate,
-                      breakdown_csv=a.breakdown_csv)
+                      breakdown_csv=a.breakdown_csv, holm=a.holm)
     if result.ok:
         print(f"完成。⚠️ {WARNING}")
     else:

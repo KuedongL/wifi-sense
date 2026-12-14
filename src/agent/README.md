@@ -30,6 +30,7 @@
 | `test_seed_breakdown.py` | 逐 seed 對照驗收：多 seed 分列、unknown、空資料、Wilson 重用、Markdown 與報告嵌入、預設合併口徑未改 |
 | `test_infra_sensitivity.py` | infra_error 敏感度對照驗收：兩種分母、Wilson 重用、預設口徑未改、舊紀錄安全處理、Markdown 與報告嵌入 |
 | `test_report_breakdown.py` | 報告整合與時長驗收：report.md 預設附分層／失敗原因／配對不適用／時長、`--no-breakdown`、舊 results 歸 not_recorded、mean/median/p95 算法、缺值壞值略過 |
+| `test_pipeline_holm.py` | 流水線 Holm 驗收：預設報告不變、dry-run 顯示、單一代理標不適用、兩代理時與 `result_breakdown --holm` 輸出相同、與 `--no-breakdown` 衝突、失敗停在報告（40） |
 | `test_pipeline_csv.py` | 流水線 CSV 驗收：預設不產、`--breakdown-csv` 產出且內容同 `result_breakdown.to_csv`、每列含合成數字警語、dry-run 顯示、CSV 失敗停步回 41、續跑不覆寫 |
 | `test_design_check.py` | 設計檢查驗收：達標、未達標只警告不阻擋（結束代碼仍 0）、未啟用時輸出與指紋不變、dry-run 顯示、參數不合理在預檢擋下、報告附假設與警語 |
 | `test_formal_pipeline.py` | 流水線驗收：dry-run 不產檔、小矩陣端到端（真的啟動伺服器）與續跑不覆寫、稽核不完整停下、指紋不符拒絕、各步結束代碼 |
@@ -189,6 +190,13 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
   - 配對比較：目前只有一個代理，標「不適用」並寫明原因。
   - 時長統計。
   這些章節的標題都降一級，所以整份報告只有一個 H1。加 `--no-breakdown` 就恢復成原本的報告內容。舊的 results 沒有 `fault_types` 時，故障分層歸 `not_recorded`，不會中斷。
+- **Holm 校正（opt-in，草稿）**：加 `--holm` 才在 `report.md` 的配對比較章節附上 Holm-Bonferroni 校正 p。預設不附，報告和原本相同。
+  - 直接用 `result_breakdown` 原本的實作（`breakdown(..., holm_correction=True)`），比較族和缺失處理都相同，見下方 `result_breakdown` 章節。
+  - 目前流水線只有 rule_baseline 一個代理，配對比較不適用。開 `--holm` 時，報告會在「配對比較：不適用」寫明 Holm 校正也不適用（m＝0），不會產生假的 p 值。
+  - `--dry-run` 會顯示這一項。
+  - `--holm` 不能和 `--no-breakdown` 一起用：沒有配對章節可以附。命令列是用法錯誤 4；直接呼叫 `pipeline()` 時是預檢錯誤 10，什麼檔案都不產生。
+  - 校正失敗時停在「報告」步驟，結束代碼 40，不寫 `report.md`；稽核結果保留。
+  - `breakdown.csv` 的格式不受 `--holm` 影響。
 - **分層／配對 CSV（opt-in，草稿）**：加 `--breakdown-csv` 才會在輸出目錄另外產出 `breakdown.csv`，預設不產，行為和原本相同。
   - 內容直接用 `result_breakdown.breakdown` 加 `to_csv` 產生，和 `result_breakdown --csv` 同一套欄位與口徑，沒有另外重寫統計。
   - 檔案用 UTF-8 BOM；每列 `note` 欄都註明草稿、合成數字不可當研究結果。
@@ -320,3 +328,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - CSV 要不要加校正欄，待確認；目前不加。合成數字不可當研究結果。
 
 19. 流水線 CSV（`formal_pipeline --breakdown-csv`，草稿）：要不要改成預設產出、檔名 `breakdown.csv`，以及失敗時用新的結束代碼 41（目前這樣做，和「40 報告失敗」分開），待組員確認。合成數字不可當研究結果。
+
+20. 流水線 Holm（`formal_pipeline --holm`，草稿）：要不要等 A1–A3 加入後改成預設開啟，以及校正失敗沿用「40 報告」這個結束代碼是否合適，待組員確認；校正方法和比較族的待確認事項同第 18 點。合成數字不可當研究結果。
