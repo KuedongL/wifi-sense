@@ -9,6 +9,8 @@
 檔尾另有獨立 CLI 層（main）：只負責讀 summary.json、檢查欄位、呼叫 build_stats／render_markdown，
 不改口徑也不改函式簽名。用法：
   .venv/bin/python src/agent/result_stats.py --inputs runs/formal_a0 [--out runs/formal_a0/stats.md]
+  # opt-in（草稿）：結構化 JSON 摘要；可搭配 --out（不覆寫）
+  .venv/bin/python src/agent/result_stats.py --inputs runs/formal_a0 --json [--out runs/formal_a0/stats.json]
 結束代碼：0 成功；3 檔案或欄位錯誤；4 用法錯誤。
 
 口徑（目前的提案）：
@@ -272,6 +274,25 @@ def render_cli_report(rows: list[dict], files: list[Path], title: str = "實驗�
                              f"- 共 {len(rows)} 回合；合成數字不可當研究結果。", ""])
 
 
+JSON_SCHEMA = "result_stats.summary/1"
+
+
+def render_cli_json(rows: list[dict], files: list[Path]) -> str:
+    """opt-in --json（草稿）：結構化統計摘要。數字全取自 build_stats（與 Markdown 同一份），不另算。"""
+    stats = build_stats(rows)
+    doc = {"schema": JSON_SCHEMA, "draft": True, "warning": DRAFT_NOTE,
+           "confidence_level": stats["confidence_level"], "interval": stats["interval"],
+           "denominator": stats["denominator"], "sources": [str(f) for f in files], "n_trials": len(rows),
+           "groups": stats["groups"]}
+    return json.dumps(doc, ensure_ascii=False, indent=1) + "\n"
+
+
+def _error_json(message: str) -> str:
+    """--json 且印到 stdout 時，錯誤也給一份 JSON（只有原因）。"""
+    return json.dumps({"schema": JSON_SCHEMA, "draft": True, "warning": DRAFT_NOTE, "exit_code": EXIT_FILE_ERROR,
+                       "error": message}, ensure_ascii=False, indent=1)
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
@@ -286,13 +307,18 @@ def main(argv: list[str] | None = None) -> int:
                     help=f"{SUMMARY} 檔或目錄（目錄會找 {SUMMARY} 與 seed*/{SUMMARY}），可給多個")
     ap.add_argument("--out", type=Path, help="另把 Markdown 寫到這個路徑（已存在就拒絕，不覆寫）；不給則只印到 stdout")
     ap.add_argument("--title", default="實驗結果彙總（草稿）")
+    ap.add_argument("--json", action="store_true",
+                    help="opt-in（草稿）：改輸出結構化 JSON 統計摘要（代理×任務成功數／判定數／成功率／Wilson 95%% 區間）；"
+                         "搭配 --out 時寫成檔，同樣不覆寫")
     a = ap.parse_args(argv)
     try:
         rows, files = load_trials(a.inputs)
     except StatsInputError as e:
         print(f"輸入錯誤：{e}", file=sys.stderr)
+        if a.json and not a.out:
+            print(_error_json(f"輸入錯誤：{e}"))
         return EXIT_FILE_ERROR
-    text = render_cli_report(rows, files, a.title)
+    text = render_cli_json(rows, files) if a.json else render_cli_report(rows, files, a.title)
     if a.out:
         try:
             a.out.parent.mkdir(parents=True, exist_ok=True)
@@ -305,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"檔案錯誤：無法寫入 {a.out}：{e}", file=sys.stderr)
             return EXIT_FILE_ERROR
         print(f"已寫入 {a.out}。⚠️ {DRAFT_NOTE}", file=sys.stderr)
+    elif a.json:
+        print(text, end="")                 # stdout 只有一份 JSON
     else:
         print(text)
     return EXIT_OK

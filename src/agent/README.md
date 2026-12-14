@@ -19,6 +19,7 @@
 | `fault_events.py` | 每回合故障事件記錄（**草稿**）：在代理的 httpx client 掛 event hook 旁觀，用伺服器的 `tool_of` 與同一組 FaultPlan 參數重算故障，再與 `audit_log` 交叉比對 |
 | `test_fault_events.py` | 故障紀錄與故障分層驗收：與伺服器實際注入逐筆一致（真伺服器）、未授權／admin／unknown 處理、config_id 不變、舊格式續跑、故障分層口徑 |
 | `result_stats.py` | 實驗結果統計（**草稿**，純函式）：依 (代理, 任務) 算成功率、Wilson 95% 區間、虛報成功、重複寫入、越權次數、平均秒數 |
+| `test_result_stats_json.py` | result_stats `--json` 驗收：不加時 Markdown 逐字不變、JSON 內容（成功數、判定數、成功率、Wilson 區間對照手算值、草稿警語）、多組結果和 `build_stats` 一致、空資料、`--json --out` 寫檔且不覆寫、壞輸入回 3 並附錯誤 JSON、用法錯誤回 4、直接以腳本執行 |
 | `test_result_stats_cli.py` | result_stats 獨立 CLI 驗收：目錄／多檔／去重、內容與純函式一致、`--out` 不覆寫、壞 JSON／無 trials／缺欄位／找不到路徑的錯誤與結束代碼 3、用法錯誤 4、直接以腳本執行、純函式簽名不變 |
 | `test_result_stats.py` | 統計模組驗收：Wilson 手算值（0/n、n/n、小樣本）、空資料不丟例外、分組彙總、Markdown 表格、與 summarize／CLI 銜接 |
 | `smoke_matrix.py` | 冒煙矩陣（**草稿**）：rule_baseline × D1/D4 × 4 組 FaultPlan × 每格 2 回合，輸出 summary 與 Markdown 報告到 `runs/smoke/` |
@@ -68,7 +69,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `experiment_design.py` | 估算 Wilson 半寬、回合數、時長 | `--p`、`--target-half-width`、`--seeds`、`--reps` 等 | stdout 對照表；不執行回合 | 0 成功、4 用法 |
 | `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，或用 `--config` 設定檔（CLI 優先）；可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`） | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
 | `result_audit.py` | 結果完整性稽核（只讀） | `--out`（目錄模式），或 `--manifest` 加 `--results`（檔案模式） | stdout 文字摘要；`--json` 不給路徑時改印摘要 JSON；可加 `--report`、`--json <路徑>`（不覆寫） | 0 完整、2 不完整、3 檔案錯誤、4 用法 |
-| `result_stats.py` | 依 (代理, 任務) 算成功率、Wilson 區間 | summary.json 或其所在目錄 | stdout md；可加 `--out`（不覆寫） | 0 成功、3 檔案／欄位錯誤、4 用法 |
+| `result_stats.py` | 依 (代理, 任務) 算成功率、Wilson 區間 | summary.json 或其所在目錄 | stdout md；`--json` 改輸出 JSON；可加 `--out`（不覆寫） | 0 成功、3 檔案／欄位錯誤、4 用法 |
 | `result_breakdown.py` | 分層、失敗原因、配對；可選 Holm 校正 | `--inputs`（summary）或 `--results`（results.jsonl，可加 `--summary`） | stdout 或 `--out` md；可加 `--csv`（都不覆寫） | 0 成功、3 檔案錯誤、4 用法 |
 
 結束代碼目前**並不一致**：較新的 CLI 都用「3 檔案錯誤、4 用法錯誤」；`run_experiment`、`smoke_matrix`、`experiment_preflight` 則沿用 argparse 的預設（用法錯誤回 2，其他錯誤回 1 或 2）。這次只記錄現況，沒有改，見待確認第 25 點。
@@ -189,6 +190,28 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
   - `--out` 的檔案已經存在時，拒絕寫入、不覆寫，原檔不變。
   - 結束代碼：0 成功；3 檔案或欄位錯誤；4 用法錯誤。檔案或欄位錯誤包括：找不到路徑、目錄裡沒有 summary、不是合法 JSON、沒有 `trials` 清單、回合缺 `agent`／`task`／`status`、`status` 是 done 但沒有 verdict、回合不是物件。錯誤會寫到 stderr，標出檔名和 `trials[i]`，最多列 20 項。
   - CLI 比純函式嚴格：純函式 `build_stats` 照舊會略過壞列、不丟例外；CLI 則會擋下來、報錯，避免壞檔在沒人發現的情況下算出看似正常的數字。
+  - **機器可讀統計摘要（opt-in `--json`，草稿，待組員確認）**：
+    - 不加 `--json` 時，Markdown 輸出和結束代碼都和原本相同，有測試逐字比對。
+    - 加了才改輸出 JSON。
+    ```bash
+    .venv/bin/python src/agent/result_stats.py --inputs runs/formal_a0 --json                              # stdout 只有一份 JSON
+    .venv/bin/python src/agent/result_stats.py --inputs runs/formal_a0 --json --out runs/formal_a0/stats.json   # 寫檔，不覆寫
+    ```
+    - 頂層欄位：
+      - 識別：`schema`（`result_stats.summary/1`）、`draft`、`warning`（合成數字不可當研究結果）。
+      - 統計說明：`confidence_level`（0.95）、`interval`（wilson）、`denominator`（infra_error 不計入分母）。
+      - 來源與規模：`sources`（讀到的 summary 檔）、`n_trials`。
+    - `groups`：每個代理×任務一筆。
+      - 成功數和成功率：`success`、`judged`（分母）、`success_rate`。
+      - Wilson 95% 區間：`success_ci_low`、`success_ci_high`。
+      - 其餘欄位和 `build_stats` 相同：虛報成功、重複寫入、越權、infra_error、平均秒數等。
+    - 數字直接取自 `build_stats`，和 Markdown 用的是同一份，不另外計算，口徑也沒改；有測試對照 `wilson` 的手算值。
+    - 和 `--out` 的關係：
+      - `--json --out <檔>` 會把 JSON 寫成檔，stdout 不印。
+      - 檔案已存在時，拒絕寫入、不覆寫，回 3，並在 stderr 說明。
+      - 不加 `--json` 時，`--out` 照舊寫 Markdown。
+    - 壞輸入照舊回 3：stderr 印原因；加 `--json` 而且沒有 `--out` 時，stdout 另外印一份只有 `exit_code` 和 `error` 的 JSON。
+    - 用法錯誤照舊回 4。
 
 ## 冒煙矩陣 `smoke_matrix.py`（草稿）
 
@@ -553,3 +576,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - `--json <路徑>` 的檔案新增了 `summary` 欄位，這樣是否可以接受。
     - 檔案錯誤時 stdout 也印錯誤 JSON；用法錯誤（4）則沒有 JSON。這樣的區分是否合適。
     這些待組員確認。合成數字不可當研究結果。
+
+31. 統計 `--json`（`result_stats`，草稿）：`groups` 目前直接沿用 `build_stats` 的全部欄位，要不要只留成功率和區間；成功率和區間照存檔值保留 4 位小數；`--json` 時 `--title` 不起作用。這些待組員確認。合成數字不可當研究結果。
