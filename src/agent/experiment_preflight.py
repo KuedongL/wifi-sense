@@ -22,6 +22,8 @@ manifest 內容：草稿與「合成數字不可當研究結果」警語、建�
 用法（在專案根目錄）：
   .venv/bin/python src/agent/experiment_preflight.py --out runs/formal_a0 --seeds 0,1,2 --reps 3 --fault-rate 0.3
   .venv/bin/python src/agent/experiment_preflight.py --out runs/formal_a0 --seeds 0,1,2 --reps 3 --fault-rate 0.3 --resume
+  # opt-in（草稿）：stdout 改印一份機器可讀 JSON 摘要；manifest 寫入與結束代碼不變
+  .venv/bin/python src/agent/experiment_preflight.py --out runs/formal_a0 --seeds 0,1,2 --reps 3 --fault-rate 0.3 --json
 """
 
 from __future__ import annotations
@@ -394,8 +396,44 @@ def _csv(text: str | None) -> tuple[str, ...]:
     return tuple(x.strip() for x in text.split(",") if x.strip()) if text else ()
 
 
+JSON_SCHEMA = "experiment_preflight.summary/1"
+SYNTHETIC_NOTE = "合成數字不可當研究結果"
+EXIT_FAIL = 2                                             # 既有慣例：預檢失敗與 argparse 用法錯誤都是 2
+
+
+def summary_json(*, ok: bool, errors: list[str], manifest: dict | None = None,
+                 manifest_path: Path | None = None) -> str:
+    """opt-in --json（草稿）：只摘錄 build_manifest 已算好的結果，不另算、不改判定。"""
+    doc = {"schema": JSON_SCHEMA, "draft": True, "warning": WARNING, "synthetic_note": SYNTHETIC_NOTE,
+           "ok": ok, "exit_code": 0 if ok else EXIT_FAIL, "errors": list(errors),
+           "warnings": list(manifest["warnings"]) if manifest else [],
+           "manifest_path": None if manifest_path is None else str(manifest_path),
+           "config_fingerprint": manifest["config_fingerprint"] if manifest else None,
+           "total_trials": manifest["plan"]["total_trials"] if manifest else None,
+           "runs": manifest["plan"]["runs"] if manifest else [],
+           "config": manifest["config"] if manifest else None}
+    return json.dumps(doc, ensure_ascii=False, indent=1, allow_nan=False) + "\n"
+
+
+def _wants_json(argv: list[str]) -> bool:
+    """argparse 允許縮寫（--js 等於 --json）；本 CLI 只有 --json 以 --j 開頭。"""
+    return any(x.startswith("--j") and "--json".startswith(x.split("=", 1)[0]) for x in argv)
+
+
+class _Parser(argparse.ArgumentParser):
+    """與 argparse 預設相同（stderr 印 usage 與錯誤、結束代碼 2）；只在帶 --json 時 stdout 另給錯誤 JSON。"""
+    json_errors = False
+
+    def error(self, message):
+        if self.json_errors:
+            print(summary_json(ok=False, errors=[f"用法錯誤：{message}"]), end="")
+        super().error(message)
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="正式實驗前檢查與 manifest（草稿；不呼叫 LLM）")
+    argv = sys.argv[1:] if argv is None else list(argv)
+    ap = _Parser(description="正式實驗前檢查與 manifest（草稿；不呼叫 LLM）")
+    ap.json_errors = _wants_json(argv)
     ap.add_argument("--out", required=True, type=Path, help="實驗輸出目錄")
     ap.add_argument("--seeds", required=True, help="逗號分隔的 fault seed，例如 0,1,2")
     ap.add_argument("--reps", required=True, type=int)
@@ -407,11 +445,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--snapshot", type=Path)
     ap.add_argument("--resume", action="store_true", help="輸出目錄已有結果時允許續跑")
     ap.add_argument("--manifest", type=Path, help=f"manifest 路徑，預設 <out>/{MANIFEST_NAME}")
+    ap.add_argument("--json", action="store_true",
+                    help="opt-in（草稿）：stdout 改印一份 JSON 摘要（通過與否、錯誤、警告、manifest 路徑、指紋、總回合）；"
+                         "manifest 寫入與結束代碼不變")
     a = ap.parse_args(argv)
     try:
         seeds = tuple(int(x) for x in _csv(a.seeds))
     except ValueError:
         print(f"預檢失敗：\n  - seed 必須是整數：{a.seeds}", file=sys.stderr)
+        if a.json:
+            print(summary_json(ok=False, errors=[f"seed 必須是整數：{a.seeds}"]), end="")
         return 2
     cfg = PreflightConfig(out_dir=a.out, seeds=seeds, reps=a.reps, fault_rate=a.fault_rate,
                           agents=_csv(a.agents), tasks=_csv(a.tasks), faults=_csv(a.faults),
@@ -422,8 +465,13 @@ def main(argv: list[str] | None = None) -> int:
         print("預檢失敗：", file=sys.stderr)
         for msg in e.errors:
             print(f"  - {msg}", file=sys.stderr)
+        if a.json:
+            print(summary_json(ok=False, errors=list(e.errors)), end="")
         return 2
     path = write_manifest(manifest, a.manifest or a.out / MANIFEST_NAME)
+    if a.json:                                            # stdout 只有一份 JSON；文字不印
+        print(summary_json(ok=True, errors=[], manifest=manifest, manifest_path=path), end="")
+        return 0
     for w in manifest["warnings"]:
         print(f"注意：{w}")
     print(f"預檢通過；manifest：{path}")

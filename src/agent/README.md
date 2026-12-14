@@ -24,6 +24,7 @@
 | `test_result_stats.py` | 統計模組驗收：Wilson 手算值（0/n、n/n、小樣本）、空資料不丟例外、分組彙總、Markdown 表格、與 summarize／CLI 銜接 |
 | `smoke_matrix.py` | 冒煙矩陣（**草稿**）：rule_baseline × D1/D4 × 4 組 FaultPlan × 每格 2 回合，輸出 summary 與 Markdown 報告到 `runs/smoke/` |
 | `experiment_preflight.py` | 正式實驗前檢查與可重現 manifest（**草稿**）：驗證設定、拒絕覆蓋既有結果，記錄 git／環境／檔案雜湊；不執行回合、不呼叫 LLM |
+| `test_experiment_preflight_json.py` | 預檢 `--json` 驗收：JSON 欄位與 manifest 一致；加不加 `--json` 檔案副作用相同；預設文字不變；不覆寫舊 manifest（改寫 `.1.json`）；5 種預檢失敗回 2、stderr 不變、附錯誤 JSON、不建目錄；argparse 錯誤（含縮寫）回 2 並附 JSON；嚴格 JSON；以腳本執行 |
 | `test_experiment_preflight.py` | 預檢驗收：正常、未知／未定義任務、重複組合、故障率超界、拒絕覆蓋、續跑、雜湊、警語、CLI 結束代碼 |
 | `result_audit.py` | 實驗結果完整性稽核（**草稿**）：對照預檢 manifest 檢查缺漏、重複、多餘、壞行、欄位缺失、設定不符；只讀不改 |
 | `test_result_audit_cli.py` | 稽核 CLI 補齊驗收：檔案模式與目錄模式結果一致、六類問題計數與明細、未給的 seed 算缺漏、規劃外 seed 算多餘、`--report`／`--json` 不覆寫、缺檔與壞 manifest 回 3、不完整回 2、用法錯誤回 4、直接以腳本執行 |
@@ -67,7 +68,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `rule_baseline.py` | A0 單次決策 | 離線：`--status`（status 回應 JSON）；連線：`--task`、`--zone`、`--base-url` | stdout 印 JSON 或 md；可加 `--out`（不覆寫） | 0 完成、3 壞輸入、4 用法、5 連不上伺服器 |
 | `run_experiment.py` | 執行回合、彙總 | `run`：`--snapshot`、`--out`；`summarize`、`stats`：`--out` | `results.jsonl`（可續跑）、`summary.json`、統計表 | 0 成功；錯誤時印訊息後回 1；argparse 用法錯誤回 2 |
 | `smoke_matrix.py` | 冒煙矩陣：A0 × D1/D4 × 4 組 FaultPlan | `--out`（預設 `runs/smoke/`）、`--snapshot`、`--zones`、`--reps` | summary 和 md 報告 | 0 成功；未攔截的例外回 1；argparse 用法錯誤回 2 |
-| `experiment_preflight.py` | 正式實驗前的檢查，產生 manifest | `--out`、`--seeds`、`--reps`、`--fault-rate` 等 | `manifest.json`（拒絕覆蓋既有結果） | 0 通過；2 預檢失敗；argparse 用法錯誤也是 2 |
+| `experiment_preflight.py` | 正式實驗前的檢查，產生 manifest | `--out`、`--seeds`、`--reps`、`--fault-rate` 等 | `manifest.json`（拒絕覆蓋既有結果）；`--json` 時 stdout 另印 JSON 摘要（manifest 照寫） | 0 通過；2 預檢失敗；argparse 用法錯誤也是 2 |
 | `experiment_design.py` | 估算 Wilson 半寬、回合數、時長 | `--p`、`--target-half-width`、`--seeds`、`--reps` 等 | stdout 對照表；`--json` 改印 JSON；不執行回合、不寫檔 | 0 成功、4 用法 |
 | `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，或用 `--config` 設定檔（CLI 優先）；可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`） | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
 | `result_audit.py` | 結果完整性稽核（只讀） | `--out`（目錄模式），或 `--manifest` 加 `--results`（檔案模式） | stdout 文字摘要；`--json` 不給路徑時改印摘要 JSON；可加 `--report`、`--json <路徑>`（不覆寫） | 0 完整、2 不完整、3 檔案錯誤、4 用法 |
@@ -252,6 +253,22 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 - 覆蓋保護：輸出目錄內有任何非空的 `results.jsonl` 或先前的 manifest 就拒絕；`--resume` 才允許，而且設定指紋（`config_fingerprint`，不含輸出目錄與 resume 旗標）必須與先前的 manifest 相同。manifest 已存在時改寫成 `preflight_manifest.1.json`、`.2.json`…，絕不覆寫舊檔。
 - manifest 內容：警語、建立時間（UTC）、正規化後的設定與指紋、每個 seed 的輸出子目錄 `seed<k>/` 與回合數、git commit／分支／未提交檔案清單、Python 與套件版本、任務 JSON 與關鍵程式檔的 SHA256、快照四個檔案的 SHA256。工作目錄有未提交檔案時會警告。
 - 規劃方式：`run_experiment` 規定一個輸出目錄只能有一種設定，所以每個 fault seed 一個子目錄；預檢只產生規劃，實際執行仍用 `run_experiment.py run --out <out>/seed<k> --seed <k> …`。
+- **機器可讀摘要（opt-in `--json`，草稿，待組員確認）**：
+  - 不加 `--json` 時，文字輸出、manifest 的寫入和內容、不覆寫規則、結束代碼 0／2 都不變。我拿改版前的程式，對 5 組參數比對過 stdout、stderr、結束代碼、manifest 內容（不含建立時間、程式檔雜湊、環境）與輸出目錄的檔案清單，全部相同。5 組包括通過、預檢失敗、拒絕覆蓋、續跑。唯一的差異是 argparse 用法錯誤的 usage 行多了 `[--json]`。
+  - 加 `--json`：**manifest 照常寫入，檔案副作用和不加時完全相同**，有測試比對兩者的 manifest；stdout 只印一份 JSON，取代「注意：…」「預檢通過…」那幾行。
+  ```bash
+  .venv/bin/python src/agent/experiment_preflight.py --out runs/formal_a0 --seeds 0,1,2 --reps 3 --fault-rate 0.3 \
+      --snapshot snapshots/synthetic_v1 --json
+  ```
+  - 欄位依序是：
+    - 識別與警語：`schema`（`experiment_preflight.summary/1`）、`draft`、`warning`、`synthetic_note`（「合成數字不可當研究結果」）。
+    - 結果：`ok`、`exit_code`、`errors`、`warnings`。
+    - 摘錄自 manifest：`manifest_path`（實際寫入的路徑，可能是 `.1.json`）、`config_fingerprint`、`total_trials`（沒給快照或區域時為 null，與 manifest 相同）、`runs`（各 seed 的子目錄與回合數）、`config`。
+    - 數字直接取自 manifest，不另算，也不改預檢判定。git 資訊、環境、檔案雜湊只在 manifest 裡。
+  - 失敗時結束代碼**照舊 2**，stderr 照舊逐條列出原因，stdout 另印一份 JSON：`ok: false`、`errors` 列出原因、manifest 相關欄位為 null。不寫 manifest，也不建立輸出目錄。
+    - 這包括預檢失敗、seed 不是整數，以及 argparse 用法錯誤（例如缺必要參數）。
+    - argparse 允許縮寫，`--js` 也算 `--json`。
+  - 輸出一律是嚴格 JSON。寫 manifest 時若發生 OS 錯誤（例如沒有權限），行為和原本一樣，直接丟例外，不另包成 JSON。
 
 ## 預檢 → 執行 → 稽核（草稿）
 
@@ -621,3 +638,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 32. 分層 `--json`（`result_breakdown`，草稿）：目前沿用分層結果的全部欄位（含各段說明文字），要不要精簡；`--json` 時改輸出 JSON、取代 Markdown，沒有提供兩者同時輸出；頂層 `holm` 布林是為了方便判斷而另外加的。這些待組員確認。合成數字不可當研究結果。
 
 33. 估算 `--json`（`experiment_design`，草稿）：JSON 會取代文字輸出，沒有提供兩者同時輸出；這支程式沒有 `--out`，要不要加寫檔選項；壞輸入沿用結束代碼 4，沒有像其他 CLI 一樣改用 3。這些待組員確認。預期成功率是假設不是結果，合成數字不可當研究結果。
+
+34. 預檢 `--json`（`experiment_preflight`，草稿）：JSON 取代文字輸出，沒有提供兩者同時輸出；JSON 只摘錄 manifest 的部分欄位（不含 git、環境、雜湊），要不要全收；失敗沿用結束代碼 2，沒有改成其他 CLI 的 3／4；寫 manifest 時的 OS 錯誤沿用原本直接丟例外，沒有包成 JSON。這些待組員確認。合成數字不可當研究結果。
