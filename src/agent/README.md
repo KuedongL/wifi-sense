@@ -12,6 +12,7 @@
 | `tasks/d1.json` | D1 任務定義：查詢某區等級，只讀 |
 | `tasks/d4.json` | D4 任務定義：判斷狀況並通知、開工單 |
 | `test_rule_baseline.py` | 以 dt-api 參考伺服器＋checker 驗收對照組 |
+| `test_cli_help.py` | CLI 一致性檢查：9 個 CLI 模組（含 `run_experiment` 的 3 個子指令）的 `--help`／`-h` 結束代碼 0、有 usage、stderr 為空；前後比對暫存目錄與 `src/`、`runs/`，確認沒有產生或改動檔案 |
 | `test_rule_baseline_cli.py` | A0 獨立 CLI 驗收：離線結果與 `decide()` 相同、壞 status／任務檔回 3、`--out` 不覆寫且在送出請求前就檢查、真的啟動伺服器跑 D1／D4（稽核紀錄沒有 Idempotency-Key、沒碰 admin、每個寫入只打一次）、連不上回 5、用法錯誤回 4 |
 | `run_experiment.py` | 實驗執行腳本（骨架，非 LLM）：每回合重啟伺服器、新資料庫、FaultPlan 故障、計時、JSONL 可續跑、checker 彙總 |
 | `test_run_experiment.py` | 以真的伺服器子行程驗收執行腳本 |
@@ -48,6 +49,24 @@
 決策優先順序（計畫書第七節第 6 項）：過期 → QoI 不過 → 錨點不一致（開 measurement_anomaly 工單）→ 數值為 null → poor（通知＋network_degradation 工單）→ 正常。
 
 A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用任何語言模型；回應不合規格就停下回報（`invalid_response` / `error`），不寫入也不丟例外。
+
+## CLI 索引（草稿，待組員確認）
+
+> ⚠️ 草稿，待組員與老師確認。合成資料跑出的任何數字都不可當研究結果。全部不用語言模型。每個模組都能用 `--help` 看完整參數；`test_cli_help.py` 會檢查每個模組的 `--help`：結束代碼都是 0、會印出 usage、不會產生或改動任何檔案。
+
+| 模組 | 用途 | 主要輸入 | 主要輸出 | 結束代碼 |
+|---|---|---|---|---|
+| `rule_baseline.py` | A0 單次決策 | 離線：`--status`（status 回應 JSON）；連線：`--task`、`--zone`、`--base-url` | stdout 印 JSON 或 md；可加 `--out`（不覆寫） | 0 完成、3 壞輸入、4 用法、5 連不上伺服器 |
+| `run_experiment.py` | 執行回合、彙總 | `run`：`--snapshot`、`--out`；`summarize`、`stats`：`--out` | `results.jsonl`（可續跑）、`summary.json`、統計表 | 0 成功；錯誤時印訊息後回 1；argparse 用法錯誤回 2 |
+| `smoke_matrix.py` | 冒煙矩陣：A0 × D1/D4 × 4 組 FaultPlan | `--out`（預設 `runs/smoke/`）、`--snapshot`、`--zones`、`--reps` | summary 和 md 報告 | 0 成功；未攔截的例外回 1；argparse 用法錯誤回 2 |
+| `experiment_preflight.py` | 正式實驗前的檢查，產生 manifest | `--out`、`--seeds`、`--reps`、`--fault-rate` 等 | `manifest.json`（拒絕覆蓋既有結果） | 0 通過；2 預檢失敗；argparse 用法錯誤也是 2 |
+| `experiment_design.py` | 估算 Wilson 半寬、回合數、時長 | `--p`、`--target-half-width`、`--seeds`、`--reps` 等 | stdout 對照表；不執行回合 | 0 成功、4 用法 |
+| `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`） | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
+| `result_audit.py` | 結果完整性稽核（只讀） | `--out`（目錄模式），或 `--manifest` 加 `--results`（檔案模式） | stdout 摘要；可加 `--report`、`--json`（不覆寫） | 0 完整、2 不完整、3 檔案錯誤、4 用法 |
+| `result_stats.py` | 依 (代理, 任務) 算成功率、Wilson 區間 | summary.json 或其所在目錄 | stdout md；可加 `--out`（不覆寫） | 0 成功、3 檔案／欄位錯誤、4 用法 |
+| `result_breakdown.py` | 分層、失敗原因、配對；可選 Holm 校正 | `--inputs`（summary）或 `--results`（results.jsonl，可加 `--summary`） | stdout 或 `--out` md；可加 `--csv`（都不覆寫） | 0 成功、3 檔案錯誤、4 用法 |
+
+結束代碼目前**並不一致**：較新的 CLI 都用「3 檔案錯誤、4 用法錯誤」；`run_experiment`、`smoke_matrix`、`experiment_preflight` 則沿用 argparse 的預設（用法錯誤回 2，其他錯誤回 1 或 2）。這次只記錄現況，沒有改，見待確認第 25 點。
 
 ## A0 獨立 CLI `rule_baseline.py`（草稿）
 
@@ -409,3 +428,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 23. 分層 CLI 的 results.jsonl 模式（`result_breakdown --results`，草稿）：沒給 `--summary` 時，預設用 checker 重新判分，還是要求一定要有 summary；壞行要整批拒絕（目前的做法），還是略過並警告。這些待組員確認。合成數字不可當研究結果。
 
 24. A0 獨立 CLI（`rule_baseline.py`，草稿）：伺服器有回應但不是 200 時，目前結束代碼是 0（當成 A0 正常回報），要不要另給一個代碼；結束代碼 5 的定義（只算完全沒有 HTTP 回應）是否合適。這些待組員確認。合成數字不可當研究結果。
+
+25. CLI 一致性（`test_cli_help.py`，草稿）：
+    - `experiment_design --help` 原本會崩潰：help 字串的「95%」被 argparse 當成格式字元，丟 ValueError、結束代碼 1。已做最小修正：改寫成 `95%%`，畫面上仍顯示 95%。功能、預設值、結束代碼都沒改，另加回歸測試。
+    - 結束代碼不一致，這次只記錄、沒有改：`run_experiment`、`smoke_matrix` 用法錯誤回 2，其他錯誤回 1；`experiment_preflight` 的預檢失敗和用法錯誤都回 2；其他 CLI 用 3 表示檔案錯誤、4 表示用法錯誤。要不要統一，待組員確認。合成數字不可當研究結果。

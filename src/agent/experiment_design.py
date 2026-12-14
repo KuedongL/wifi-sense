@@ -179,7 +179,7 @@ class _Parser(argparse.ArgumentParser):
 def main(argv: list[str] | None = None) -> int:
     ap = _Parser(description="實驗設計估算（草稿）：Wilson 95% 半寬與回合數、時長對照。不執行回合、不呼叫 LLM")
     ap.add_argument("--p", default="0.5", help="預期成功率（假設），可逗號分隔多個；0.5 最保守。預設 0.5")
-    ap.add_argument("--target-half-width", type=float, help="目標 Wilson 95% 半寬，例如 0.1；給了才反推所需 n 與 reps")
+    ap.add_argument("--target-half-width", type=float, help="目標 Wilson 95%% 半寬，例如 0.1；給了才反推所需 n 與 reps")   # %% ：argparse help 會做 %% 格式化
     ap.add_argument("--seeds", type=int, default=1, help="fault seed 數（正式值待定）")
     ap.add_argument("--zones", type=int, default=DEFAULT_ZONES, help=f"區域數，預設 {DEFAULT_ZONES}（目前合成快照的情境區域數）")
     ap.add_argument("--tasks", type=int, default=2, help="任務數，預設 2（只支援 D1、D4；D2/D3/D5/D6 尚無定義）")
