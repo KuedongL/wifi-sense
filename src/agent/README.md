@@ -17,6 +17,7 @@
 | `fault_events.py` | 每回合故障事件記錄（**草稿**）：在代理的 httpx client 掛 event hook 旁觀，用伺服器的 `tool_of` 與同一組 FaultPlan 參數重算故障，再與 `audit_log` 交叉比對 |
 | `test_fault_events.py` | 故障紀錄與故障分層驗收：與伺服器實際注入逐筆一致（真伺服器）、未授權／admin／unknown 處理、config_id 不變、舊格式續跑、故障分層口徑 |
 | `result_stats.py` | 實驗結果統計（**草稿**，純函式）：依 (代理, 任務) 算成功率、Wilson 95% 區間、虛報成功、重複寫入、越權次數、平均秒數 |
+| `test_result_stats_cli.py` | result_stats 獨立 CLI 驗收：目錄／多檔／去重、內容與純函式一致、`--out` 不覆寫、壞 JSON／無 trials／缺欄位／找不到路徑的錯誤與結束代碼 3、用法錯誤 4、直接以腳本執行、純函式簽名不變 |
 | `test_result_stats.py` | 統計模組驗收：Wilson 手算值（0/n、n/n、小樣本）、空資料不丟例外、分組彙總、Markdown 表格、與 summarize／CLI 銜接 |
 | `smoke_matrix.py` | 冒煙矩陣（**草稿**）：rule_baseline × D1/D4 × 4 組 FaultPlan × 每格 2 回合，輸出 summary 與 Markdown 報告到 `runs/smoke/` |
 | `experiment_preflight.py` | 正式實驗前檢查與可重現 manifest（**草稿**）：驗證設定、拒絕覆蓋既有結果，記錄 git／環境／檔案雜湊；不執行回合、不呼叫 LLM |
@@ -97,6 +98,16 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 - 口徑提案：分母＝已判定回合（`status: done` 且有 checker 判定）；`infra_error` 不計入分母、另列次數；代理丟例外的回合已判失敗，計入分母。代理秒數只平均已判定回合，整回合秒數平均所有回合。分母為 0 時比率與區間為 `null`，不丟例外。
 - `render_markdown(stats)` 輸出完整 Markdown：標題、**檔首草稿與合成資料警語**、表格（代理、任務、n（已判定／總回合）、成功、成功率、Wilson 95% CI、虛報成功、重複寫入、越權嘗試、平均秒數（代理／整回合）、infra_error）與口徑說明。`markdown_table(stats)` 只有表格，給要組合多個表格的報告用。值為 null 顯示「—」，名稱中的 `|` 會跳脫。
 - 用 Wilson 而非常態近似：0/n、n/n、小樣本時區間仍在 [0, 1] 內且寬度不為 0。數值存 4 位小數，表格照存檔值顯示，不二次四捨五入。
+- **獨立 CLI（草稿）**：可以從既有的 `summary.json` 重新產生 Markdown 統計報告，不必經過 `run_experiment`。
+  ```bash
+  .venv/bin/python src/agent/result_stats.py --inputs runs/formal_a0                       # 印到 stdout
+  .venv/bin/python src/agent/result_stats.py --inputs runs/formal_a0 --out runs/formal_a0/stats.md
+  ```
+  - `--inputs` 可以給檔案也可以給目錄，可以給多個。給目錄時，找該目錄的 `summary.json` 和 `seed*/summary.json`（只往下找一層），規則和 `result_breakdown` 相同。同一個檔重複給只算一次。
+  - 統計直接呼叫 `build_stats` 和 `render_markdown`，口徑和函式簽名都沒改。報告保留檔首草稿警語，最後附上來源檔清單，並寫明合成數字不可當研究結果。
+  - `--out` 的檔案已經存在時，拒絕寫入、不覆寫，原檔不變。
+  - 結束代碼：0 成功；3 檔案或欄位錯誤；4 用法錯誤。檔案或欄位錯誤包括：找不到路徑、目錄裡沒有 summary、不是合法 JSON、沒有 `trials` 清單、回合缺 `agent`／`task`／`status`、`status` 是 done 但沒有 verdict、回合不是物件。錯誤會寫到 stderr，標出檔名和 `trials[i]`，最多列 20 項。
+  - CLI 比純函式嚴格：純函式 `build_stats` 照舊會略過壞列、不丟例外；CLI 則會擋下來、報錯，避免壞檔在沒人發現的情況下算出看似正常的數字。
 
 ## 冒煙矩陣 `smoke_matrix.py`（草稿）
 
@@ -330,3 +341,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 19. 流水線 CSV（`formal_pipeline --breakdown-csv`，草稿）：要不要改成預設產出、檔名 `breakdown.csv`，以及失敗時用新的結束代碼 41（目前這樣做，和「40 報告失敗」分開），待組員確認。合成數字不可當研究結果。
 
 20. 流水線 Holm（`formal_pipeline --holm`，草稿）：要不要等 A1–A3 加入後改成預設開啟，以及校正失敗沿用「40 報告」這個結束代碼是否合適，待組員確認；校正方法和比較族的待確認事項同第 18 點。合成數字不可當研究結果。
+
+21. `result_stats` 獨立 CLI（草稿）：缺欄位時目前整批拒絕（結束代碼 3），還是要改成略過並警告；必要欄位要不要再加 `zone`、`rep`；給目錄時要不要再往下找更多層。這些待組員確認。合成數字不可當研究結果。
