@@ -31,6 +31,7 @@
 | `test_result_audit.py` | 稽核驗收：完整、缺漏、重跑、重複、多餘、壞行、欄位缺失、設定不符、結束代碼 0/2/3/4 |
 | `test_require_preflight.py` | `run_experiment --require-preflight` 驗收：指紋不符拒絕、未加旗標不受影響，以及預檢→執行→稽核整條鏈 |
 | `formal_pipeline.py` | 正式實驗流水線（**草稿**）：一個指令依序做預檢→執行→稽核→報告，全部寫進同一個輸出目錄；任一步失敗就停下並用不同結束代碼回報；`--dry-run` 只印計畫；LLM 代理只預留介面 |
+| `test_result_breakdown_json.py` | 分層 `--json` 驗收：不加時 Markdown 逐字不變；JSON 欄位順序、內容沿用分層結果；`--pair --holm` 帶校正 p；`--csv` 格式不變；`--out` 寫檔、不覆寫且不先寫另一個檔；壞輸入（缺檔、空目錄、壞 JSONL、缺欄位、壞 summary）回 3、不留檔並附錯誤 JSON；用法錯誤回 4；嚴格 JSON；直接以腳本執行 |
 | `test_result_breakdown_cli.py` | 分層 CLI 的 results.jsonl 模式驗收：真跑小矩陣後重新判分，結果與 summarize 後相同且不寫檔、不改資料庫；`--summary` 提供判定與不一致報錯；配對、`--holm` opt-in、`--csv`；`--out`／`--csv` 已存在先拒絕；壞輸入回 3、用法錯誤回 4 |
 | `test_holm_correction.py` | Holm 校正驗收：手算對照、單一比較、相同 p 值、p=1、缺失不計入 m、單調性、預設報告與 CSV 不變、`--holm` 旗標 |
 | `test_csv_export.py` | CSV 匯出驗收：欄位、讀回、空資料、unknown/not_recorded、配對列、CLI 不覆寫 |
@@ -70,7 +71,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，或用 `--config` 設定檔（CLI 優先）；可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`） | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
 | `result_audit.py` | 結果完整性稽核（只讀） | `--out`（目錄模式），或 `--manifest` 加 `--results`（檔案模式） | stdout 文字摘要；`--json` 不給路徑時改印摘要 JSON；可加 `--report`、`--json <路徑>`（不覆寫） | 0 完整、2 不完整、3 檔案錯誤、4 用法 |
 | `result_stats.py` | 依 (代理, 任務) 算成功率、Wilson 區間 | summary.json 或其所在目錄 | stdout md；`--json` 改輸出 JSON；可加 `--out`（不覆寫） | 0 成功、3 檔案／欄位錯誤、4 用法 |
-| `result_breakdown.py` | 分層、失敗原因、配對；可選 Holm 校正 | `--inputs`（summary）或 `--results`（results.jsonl，可加 `--summary`） | stdout 或 `--out` md；可加 `--csv`（都不覆寫） | 0 成功、3 檔案錯誤、4 用法 |
+| `result_breakdown.py` | 分層、失敗原因、配對；可選 Holm 校正 | `--inputs`（summary）或 `--results`（results.jsonl，可加 `--summary`） | stdout 或 `--out` md；`--json` 改輸出 JSON（可和 `--holm`、`--csv` 併用）；可加 `--csv`（都不覆寫） | 0 成功、3 檔案錯誤、4 用法 |
 
 結束代碼目前**並不一致**：較新的 CLI 都用「3 檔案錯誤、4 用法錯誤」；`run_experiment`、`smoke_matrix`、`experiment_preflight` 則沿用 argparse 的預設（用法錯誤回 2，其他錯誤回 1 或 2）。這次只記錄現況，沒有改，見待確認第 25 點。
 
@@ -465,6 +466,27 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - 3 包括：找不到輸入、目錄裡沒有 results.jsonl、壞行（標出行號）、紀錄缺 `trial_id`／`agent`／`task`／`zone`／`rep`／`status`、找不到 summary、summary 旁邊沒有對應的 results、summary 和 results 不一致、重新判分時缺 run_config.json 或資料庫、checker 失敗。
     - 4 包括：`--inputs` 和 `--results` 都沒給或都給、`--summary` 沒搭配 `--results`、`--holm` 沒搭配 `--pair`。
   - results.jsonl 模式讀到壞行時直接報錯；`run_experiment.read_results` 則會略過壞行。這是刻意比較嚴格，避免壞檔算出看似正常的數字。
+- **機器可讀分層摘要（opt-in `--json`，草稿，待組員確認）**：做法和 `result_audit`、`result_stats` 的 `--json` 相同。不加 `--json` 時，Markdown 輸出和結束代碼都和原本相同，有測試逐字比對。
+  ```bash
+  .venv/bin/python src/agent/result_breakdown.py --inputs runs/formal_a0 --json                         # stdout 只有一份 JSON
+  .venv/bin/python src/agent/result_breakdown.py --results runs/formal_a0 --pair A0 A1 --holm \
+      --json --out bd.json --csv bd.csv                                                                 # 三者併用
+  ```
+  - 欄位：
+    - 前幾欄：`schema`（`result_breakdown.summary/1`）、`draft`、`warning`（合成數字不可當研究結果）、`sources`、`n_trials`、`holm`（有沒有做校正）。
+    - 其餘直接沿用分層結果，不另外計算，口徑也沒改：
+      - `strata`、`fault_strata`、`failures`、`seed_breakdown`、`infra_sensitivity`、`durations`，以及各段的 `*_note`。
+      - 有 `--pair` 時多一個 `pair`。
+    - 輸出一律是嚴格 JSON，不會出現 NaN 或 Infinity。
+  - **和其他旗標的組合（都支援）**：
+    - `--pair --holm --json`：`pair.holm` 帶校正後的 p 值，和 Markdown 用的是同一份；`--holm` 照舊必須搭配 `--pair`，否則回 4。
+    - `--json --csv <檔>`：CSV 照舊另外寫，格式和原本相同；JSON 照常輸出。
+    - `--json --out <檔>`：把 JSON 寫成檔，stdout 不印。
+  - **不覆寫、不留半成品**：
+    - `--out` 和 `--csv` 會先一起檢查，只要有一個已存在，就回 3，一個都不寫。
+    - 結果全部算好之後才寫檔。壞輸入（缺檔、壞 JSONL、缺欄位、summary 不一致）回 3，不會留下任何檔案。
+    - 加 `--json` 而且沒有 `--out` 時，stdout 另外印一份只有 `exit_code` 和 `error` 的 JSON；stderr 照舊印原因。
+  - 用法錯誤照舊回 4。
 - **多重比較校正（Holm-Bonferroni，opt-in，草稿）**：加 `--holm`（必須搭配 `--pair`），或在程式裡呼叫 `breakdown(..., holm_correction=True)`，配對章節才多一欄「Holm 校正 p」，整體那一行也會附上校正值和 m。
   - 方法：把 p 值由小到大排序，第 i 個乘上 (m−i+1)，超過 1 就取 1，再取累積最大值，讓校正後的值保持單調。只用標準函式庫。只有一個比較時，校正值等於原值。
   - 比較族目前是「這份報告配對章節的所有 p 值」，也就是整體加各任務。p 值缺失或不適用（None、NaN、超出 0–1）時不納入 m，表上顯示「—」，並註明有幾個沒納入。
@@ -578,3 +600,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     這些待組員確認。合成數字不可當研究結果。
 
 31. 統計 `--json`（`result_stats`，草稿）：`groups` 目前直接沿用 `build_stats` 的全部欄位，要不要只留成功率和區間；成功率和區間照存檔值保留 4 位小數；`--json` 時 `--title` 不起作用。這些待組員確認。合成數字不可當研究結果。
+
+32. 分層 `--json`（`result_breakdown`，草稿）：目前沿用分層結果的全部欄位（含各段說明文字），要不要精簡；`--json` 時改輸出 JSON、取代 Markdown，沒有提供兩者同時輸出；頂層 `holm` 布林是為了方便判斷而另外加的。這些待組員確認。合成數字不可當研究結果。

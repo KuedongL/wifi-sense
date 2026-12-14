@@ -40,6 +40,8 @@
 
 用法（在專案根目錄）：
   .venv/bin/python src/agent/result_breakdown.py --inputs runs/formal_a0
+  # opt-in（草稿）：機器可讀分層摘要 JSON；可與 --pair/--holm/--csv 併用，--out 不覆寫
+  .venv/bin/python src/agent/result_breakdown.py --inputs runs/formal_a0 --json [--out bd.json]
   .venv/bin/python src/agent/result_breakdown.py --inputs runs/formal_a0 --pair A0 A1 --out runs/formal_a0/breakdown.md
   .venv/bin/python src/agent/result_breakdown.py --results runs/formal_a0 [--summary runs/formal_a0/seed0/summary.json] \
       [--pair A0 A1 --holm] [--csv breakdown.csv]
@@ -754,6 +756,24 @@ def render_markdown(result: dict, title: str = "分層與配對統計（草稿�
     return "\n".join(lines)
 
 
+JSON_SCHEMA = "result_breakdown.summary/1"
+
+
+def to_json(result: dict) -> str:
+    """opt-in --json（草稿）：機器可讀分層摘要，欄位風格同 result_audit／result_stats 的 --json
+    （schema、draft、warning、sources、n_trials 在前），其餘直接沿用 breakdown 的結果，不另算。
+    allow_nan=False：輸出一定是嚴格 JSON。"""
+    body = {k: v for k, v in result.items() if k not in ("draft", "warning", "sources", "trials")}
+    doc = {"schema": JSON_SCHEMA, "draft": True, "warning": result["warning"], "sources": result["sources"],
+           "n_trials": result["trials"], "holm": bool((result.get("pair") or {}).get("holm")), **body}
+    return json.dumps(doc, ensure_ascii=False, indent=1, allow_nan=False) + "\n"
+
+
+def _error_json(message: str) -> str:
+    return json.dumps({"schema": JSON_SCHEMA, "draft": True, "warning": WARNING, "exit_code": EXIT_FILE_ERROR,
+                       "error": message}, ensure_ascii=False, indent=1)
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
@@ -772,6 +792,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pair", nargs=2, metavar=("A", "B"), help="配對比較兩個代理，例如 A0 A1")
     ap.add_argument("--out", type=Path, help="另把 Markdown 寫到這個路徑（已存在就拒絕，不覆寫）")
     ap.add_argument("--csv", type=Path, help="另把分層／seed／infra 敏感度／配對結果寫成 CSV（UTF-8 BOM；已存在就拒絕，不覆寫）")
+    ap.add_argument("--json", action="store_true",
+                    help="opt-in（草稿）：改輸出機器可讀分層摘要 JSON（取代 Markdown）；搭配 --out 寫成檔、不覆寫；"
+                         "可與 --holm、--csv 併用")
     ap.add_argument("--holm", action="store_true",
                     help="opt-in：配對章節加 Holm-Bonferroni 校正 p 值（需搭配 --pair；草稿待確認）。CSV 格式不變")
     a = ap.parse_args(argv)
@@ -781,10 +804,17 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--summary 只能搭配 --results 使用")
     if a.holm and not a.pair:
         ap.error("--holm 需要搭配 --pair")
+    json_stdout = a.json and a.out is None
+
+    def file_error(message: str) -> int:
+        print(f"檔案錯誤：{message}", file=sys.stderr)
+        if json_stdout:
+            print(_error_json(message))
+        return EXIT_FILE_ERROR
+
     for target in (a.out, a.csv):   # 先檢查，避免寫了一個檔才發現另一個已存在
         if target is not None and target.exists():
-            print(f"檔案錯誤：{target} 已存在，不覆寫", file=sys.stderr)
-            return EXIT_FILE_ERROR
+            return file_error(f"{target} 已存在，不覆寫")
     pair = tuple(a.pair) if a.pair else None
     try:
         if a.results is not None:
@@ -792,8 +822,24 @@ def main(argv: list[str] | None = None) -> int:
         else:
             result = breakdown(a.inputs, pair, holm_correction=a.holm)
     except BreakdownFileError as e:
-        print(f"檔案錯誤：{e}", file=sys.stderr)
-        return EXIT_FILE_ERROR
+        return file_error(str(e))
+    if a.json:
+        text = to_json(result)              # 先全部算好再寫檔，壞輸入不會留下半成品
+        csv_text = to_csv(result) if a.csv else None
+        for path, content, enc in ((a.out, text, "utf-8"), (a.csv, csv_text, "utf-8-sig")):
+            if path is None:
+                continue
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with open(path, "x", encoding=enc, newline="" if enc == "utf-8-sig" else None) as f:
+                    f.write(content)
+            except FileExistsError:
+                return file_error(f"{path} 已存在，不覆寫")
+        if a.out is None:
+            print(text, end="")             # stdout 只有一份 JSON
+        else:
+            print(f"已寫入 {a.out}。⚠️ {WARNING}", file=sys.stderr)
+        return EXIT_OK
     text = render_markdown(result)
     print(text)
     if a.out:
