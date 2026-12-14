@@ -29,6 +29,9 @@
 7. CSV 匯出：--csv PATH 把上述分層、seed、infra 敏感度與配對攤成單一 CSV（欄位見 CSV_COLUMNS），
    數字與 Markdown 相同，預設口徑不變。
 
+8. 多重比較校正（opt-in）：--holm 時配對章節多一欄 Holm-Bonferroni 校正 p 值（整體＋各任務為一族），
+   預設不顯示；CSV 格式不變。
+
 結束代碼：0 成功；3 檔案錯誤（找不到輸入、讀不了、沒有任何 summary.json、--out 已存在）；4 用法錯誤。
 
 用法（在專案根目錄）：
@@ -264,6 +267,41 @@ def paired(trials, agent_a: str, agent_b: str) -> dict:
     return result
 
 
+# ── 3b. 多重比較校正（Holm-Bonferroni，opt-in，草稿）─────────────────────────
+
+HOLM_NOTE = ("草稿，待組員與老師確認：Holm-Bonferroni 逐步校正，控制整體型一錯誤率（FWER）；"
+             "比較族＝本報告配對章節列出的所有 p 值（整體＋各任務），p 值缺失或不適用的不納入 m；"
+             "原始 p 值不變，校正值只供對照。合成數字不可當研究結果")
+
+
+def _valid_p(p) -> bool:
+    return isinstance(p, (int, float)) and not isinstance(p, bool) and math.isfinite(p) and 0 <= p <= 1
+
+
+def holm(p_values) -> tuple[list[float | None], int]:
+    """Holm-Bonferroni 校正。回傳 (與輸入同順序的校正後 p 值, m)；無效值（None、NaN、超出 0–1）回 None、不計入 m。
+
+    由小到大排序 p(1) ≤ … ≤ p(m)，校正值 = max_{j≤i} min(1, (m−j+1)·p(j))（取累積最大值保持單調）。
+    """
+    idx = [i for i, p in enumerate(p_values) if _valid_p(p)]
+    m = len(idx)
+    out: list[float | None] = [None] * len(p_values)
+    running = 0.0
+    for rank, i in enumerate(sorted(idx, key=lambda i: p_values[i])):
+        running = max(running, min(1.0, (m - rank) * p_values[i]))
+        out[i] = running
+    return out, m
+
+
+def holm_for_pair(pair: dict) -> dict:
+    """對 paired() 結果的整體與各任務 p 值一起做 Holm 校正。"""
+    labels = ["ALL"] + list(pair.get("by_task", {}))
+    raw = [pair.get("p_value")] + [c.get("p_value") for c in pair.get("by_task", {}).values()]
+    adj, m = holm(raw)
+    return {"method": "Holm-Bonferroni", "m": m, "excluded": len(raw) - m,
+            "adjusted": dict(zip(labels, adj)), "note": HOLM_NOTE}
+
+
 # ── 4. 時長統計 ───────────────────────────────────────────────────────────────
 
 DURATION_FIELDS = ("seconds.server_start", "seconds.agent", "seconds.total", "duration", "elapsed")
@@ -438,7 +476,7 @@ def to_csv(result: dict) -> str:
 
 # ── 彙整與輸出 ────────────────────────────────────────────────────────────────
 
-def breakdown(paths, pair: tuple[str, str] | None = None) -> dict:
+def breakdown(paths, pair: tuple[str, str] | None = None, holm_correction: bool = False) -> dict:
     trials = load_trials(paths)
     out = {"draft": True, "warning": WARNING, "sources": sorted({t["source"] for t in trials}),
            "trials": len(trials), "strata": stratify(trials), "fault_strata": stratify_by_fault(trials),
@@ -450,6 +488,8 @@ def breakdown(paths, pair: tuple[str, str] | None = None) -> dict:
                                       if not any(_field(t, f)[1] and _field(t, f)[0] is not None for t in trials)]}
     if pair:
         out["pair"] = paired(trials, *pair)
+        if holm_correction:   # opt-in；預設不加這個鍵，輸出與原本相同
+            out["pair"]["holm"] = holm_for_pair(out["pair"])
     return out
 
 
@@ -507,11 +547,25 @@ def render_markdown(result: dict, title: str = "分層與配對統計（草稿�
                       f"| **A 成功** | {p['both_success']} | {p['a_only']} |",
                       f"| **A 失敗** | {p['b_only']} | {p['both_fail']} |", "",
                       f"配對 {p['pairs']}、不一致 {p['discordant']}；{p['test']} p＝{p['p_value']:.4g}"]
+            h = p.get("holm")
+
+            def hp(label):
+                v = h["adjusted"].get(label)
+                return "—" if v is None else f"{v:.4g}"
+            if h:
+                lines[-1] += f"；Holm 校正 p＝{hp('ALL')}（m＝{h['m']}）"
             if "p_note" in p:
                 lines.append(f"（{p['p_note']}）")
-            lines += ["", "| 任務 | 配對 | A 才成功 | B 才成功 | p |", "|---|---:|---:|---:|---:|"]
-            lines += [f"| {t} | {sum(c[k] for k in ('both_success', 'a_only', 'b_only', 'both_fail'))} | "
-                      f"{c['a_only']} | {c['b_only']} | {c['p_value']:.4g} |" for t, c in p["by_task"].items()]
+            if h:
+                lines += ["", "| 任務 | 配對 | A 才成功 | B 才成功 | p | Holm 校正 p |", "|---|---:|---:|---:|---:|---:|"]
+                lines += [f"| {t} | {sum(c[k] for k in ('both_success', 'a_only', 'b_only', 'both_fail'))} | "
+                          f"{c['a_only']} | {c['b_only']} | {c['p_value']:.4g} | {hp(t)} |" for t, c in p["by_task"].items()]
+                lines += ["", f"> Holm 校正：m＝{h['m']}" + (f"，另有 {h['excluded']} 個 p 值缺失或不適用，未納入 m" if h["excluded"] else "")
+                          + f"。{h['note']}。"]
+            else:
+                lines += ["", "| 任務 | 配對 | A 才成功 | B 才成功 | p |", "|---|---:|---:|---:|---:|"]
+                lines += [f"| {t} | {sum(c[k] for k in ('both_success', 'a_only', 'b_only', 'both_fail'))} | "
+                          f"{c['a_only']} | {c['b_only']} | {c['p_value']:.4g} |" for t, c in p["by_task"].items()]
             lines.append("")
         lines.append(f"未配對的已判定回合：{p['agent_a']} {p['unpaired'][p['agent_a']]}、{p['agent_b']} {p['unpaired'][p['agent_b']]}")
         lines.append("")
@@ -576,9 +630,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pair", nargs=2, metavar=("A", "B"), help="配對比較兩個代理，例如 A0 A1")
     ap.add_argument("--out", type=Path, help="另把 Markdown 寫到這個路徑（已存在就拒絕，不覆寫）")
     ap.add_argument("--csv", type=Path, help="另把分層／seed／infra 敏感度／配對結果寫成 CSV（UTF-8 BOM；已存在就拒絕，不覆寫）")
+    ap.add_argument("--holm", action="store_true",
+                    help="opt-in：配對章節加 Holm-Bonferroni 校正 p 值（需搭配 --pair；草稿待確認）。CSV 格式不變")
     a = ap.parse_args(argv)
+    if a.holm and not a.pair:
+        ap.error("--holm 需要搭配 --pair")
     try:
-        result = breakdown(a.inputs, tuple(a.pair) if a.pair else None)
+        result = breakdown(a.inputs, tuple(a.pair) if a.pair else None, holm_correction=a.holm)
     except BreakdownFileError as e:
         print(f"檔案錯誤：{e}", file=sys.stderr)
         return EXIT_FILE_ERROR

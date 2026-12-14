@@ -25,6 +25,7 @@
 | `test_result_audit.py` | 稽核驗收：完整、缺漏、重跑、重複、多餘、壞行、欄位缺失、設定不符、結束代碼 0/2/3/4 |
 | `test_require_preflight.py` | `run_experiment --require-preflight` 驗收：指紋不符拒絕、未加旗標不受影響，以及預檢→執行→稽核整條鏈 |
 | `formal_pipeline.py` | 正式實驗流水線（**草稿**）：一個指令依序做預檢→執行→稽核→報告，全部寫進同一個輸出目錄；任一步失敗就停下並用不同結束代碼回報；`--dry-run` 只印計畫；LLM 代理只預留介面 |
+| `test_holm_correction.py` | Holm 校正驗收：手算對照、單一比較、相同 p 值、p=1、缺失不計入 m、單調性、預設報告與 CSV 不變、`--holm` 旗標 |
 | `test_csv_export.py` | CSV 匯出驗收：欄位、讀回、空資料、unknown/not_recorded、配對列、CLI 不覆寫 |
 | `test_seed_breakdown.py` | 逐 seed 對照驗收：多 seed 分列、unknown、空資料、Wilson 重用、Markdown 與報告嵌入、預設合併口徑未改 |
 | `test_infra_sensitivity.py` | infra_error 敏感度對照驗收：兩種分母、Wilson 重用、預設口徑未改、舊紀錄安全處理、Markdown 與報告嵌入 |
@@ -232,6 +233,11 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
   - 舊 summary 沒有 `fault_types` 欄位的回合歸 `not_recorded`，**不會當成 `none`**。
   - 對應不到工具的請求歸 `unknown`。
   指標和依區域分層相同，Markdown 多一個「依故障類型分層」章節，CLI 介面不變。
+- **多重比較校正（Holm-Bonferroni，opt-in，草稿）**：加 `--holm`（必須搭配 `--pair`），或在程式裡呼叫 `breakdown(..., holm_correction=True)`，配對章節才多一欄「Holm 校正 p」，整體那一行也會附上校正值和 m。
+  - 方法：把 p 值由小到大排序，第 i 個乘上 (m−i+1)，超過 1 就取 1，再取累積最大值，讓校正後的值保持單調。只用標準函式庫。只有一個比較時，校正值等於原值。
+  - 比較族目前是「這份報告配對章節的所有 p 值」，也就是整體加各任務。p 值缺失或不適用（None、NaN、超出 0–1）時不納入 m，表上顯示「—」，並註明有幾個沒納入。
+  - 原始 p 值不變。**預設不做校正**，`report.md` 和 Markdown 內容都和原本相同；`formal_pipeline` 也不開。
+  - **CSV 格式不變**：有沒有加 `--holm` 都不新增欄位，避免破壞既有的 CSV 格式。要看校正值請看 Markdown，或程式裡的 `result['pair']['holm']`。
 - **CSV 匯出（草稿）**：`--csv PATH`，也可在程式裡呼叫 `to_csv(result)`。把區域分層、故障分層、逐 seed、infra 敏感度和配對攤成單一 CSV，欄位是 `section, agent, task, stratum, trials, n, success, rate, wilson_low, wilson_high, infra_error, a_only, b_only, p_value, note`。
   - 數字和 Markdown 相同；沒有值的格子留空；`unknown`／`not_recorded` 照原樣寫在 stratum 欄。
   - 檔案用 UTF-8 BOM，方便用 Excel 開；檔案已存在就拒絕，不覆寫。`report.md` 的內容不變。
@@ -298,3 +304,8 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - 假設成功率要用多少（目前預設 0.5，最保守），待組員與老師確認。
     - reps 不足時，目前只警告；要不要改成阻擋（例如給新的結束代碼），待組員與老師確認。
     - 估算把每回合當成獨立的伯努利試驗，也沒有扣掉 infra_error，真正的區間可能更寬。合成數字不可當研究結果。
+
+18. 多重比較校正（`result_breakdown --holm`，草稿）：
+    - 要不要採用 Holm，或改用其他方法（例如 Bonferroni 或 FDR），待組員與老師確認。
+    - 校正範圍要用整份報告（目前：整體加各任務放在同一族），還是依任務分組，或只校正各任務、不含整體，待組員與老師確認。整體是各任務合併的結果，和各任務並不獨立，放在同一族會偏保守。
+    - CSV 要不要加校正欄，待確認；目前不加。合成數字不可當研究結果。
