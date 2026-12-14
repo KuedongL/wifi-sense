@@ -35,6 +35,7 @@
 | `test_seed_breakdown.py` | 逐 seed 對照驗收：多 seed 分列、unknown、空資料、Wilson 重用、Markdown 與報告嵌入、預設合併口徑未改 |
 | `test_infra_sensitivity.py` | infra_error 敏感度對照驗收：兩種分母、Wilson 重用、預設口徑未改、舊紀錄安全處理、Markdown 與報告嵌入 |
 | `test_report_breakdown.py` | 報告整合與時長驗收：report.md 預設附分層／失敗原因／配對不適用／時長、`--no-breakdown`、舊 results 歸 not_recorded、mean/median/p95 算法、缺值壞值略過 |
+| `test_report_config_source.py` | report.md 顯示設定檔來源驗收：有 `config_source` 時在 manifest 那行下面多一行，其他內容不變；舊、缺漏或格式不對的 manifest 不顯示也不出錯，和原本逐字相同；真的跑一次，確認有 `--config` 時顯示、沒有時不顯示 |
 | `test_pipeline_config_manifest.py` | 設定檔來源記入 manifest 驗收（真的啟動伺服器）：記下路徑和 SHA-256、指紋和等價 CLI 相同、不用 `--config` 時 manifest 沒有新欄位、續跑時設定檔不符回 10 且不動既有檔案（含 dry-run）、相同設定檔續跑正常、舊 manifest 續跑只提醒、`result_audit` 判定完整 |
 | `test_pipeline_config.py` | 流水線 `--config` 驗收：欄位與既有參數一致、範例檔有效且標草稿、不給 `--config` 時不變、等價設定檔與 CLI 讓流水線收到相同參數、CLI 優先、dry-run 印來源且不產檔、未知欄位／型別錯誤／壞 JSON／缺檔回 4 且無副作用 |
 | `configs/formal_example.json` | `formal_pipeline --config` 範例設定檔（**草稿**；數值只是範例，合成數字不可當研究結果） |
@@ -332,6 +333,15 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
       - 先前的 manifest 沒有記錄設定檔時（舊版，或當時沒用 `--config`），沒辦法比對雜湊，只提醒、不拒絕；參數是否一致仍由既有的 `config_fingerprint` 檢查把關。
       - 續跑時沒用 `--config` 的話，照原本規則，不比對雜湊。
     - `--dry-run` 的「最終生效設定」也會印出設定檔的 sha256。
+  - **報告顯示設定檔來源（草稿，待組員確認）**：
+    - 當次的 manifest 有 `config_source` 時，`report.md` 的「這份報告的來源」會在 manifest 那行下面多一行，列出設定檔路徑和 SHA-256：
+      `- 設定檔（--config）：`路徑`；SHA-256 `…`（續跑時以此比對）`
+    - 以下情況都不顯示、不出錯，報告和原本**逐字相同**，有測試確認：
+      - 沒用 `--config`。
+      - 舊 manifest 沒有這個欄位。
+      - 欄位格式不對，例如不是物件、缺路徑或缺雜湊。
+    - 路徑裡的反引號和換行會先換掉，避免弄壞 Markdown。
+    - 這一行只說明報告的出處；報告裡的數字仍是合成資料，不可當研究結果。
 - **Holm 校正（opt-in，草稿）**：加 `--holm` 才在 `report.md` 的配對比較章節附上 Holm-Bonferroni 校正 p。預設不附，報告和原本相同。
   - 直接用 `result_breakdown` 原本的實作（`breakdown(..., holm_correction=True)`），比較族和缺失處理都相同，見下方 `result_breakdown` 章節。
   - 目前流水線只有 rule_baseline 一個代理，配對比較不適用。開 `--holm` 時，報告會在「配對比較：不適用」寫明 Holm 校正也不適用（m＝0），不會產生假的 p 值。
@@ -512,3 +522,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - 先前 manifest 沒有記錄設定檔時，目前只提醒、不拒絕。
     - 續跑時沒用 `--config`，但先前的 manifest 有記錄設定檔，目前允許續跑。
     這些待組員確認。合成數字不可當研究結果。
+
+29. 報告顯示設定檔來源（`report.md`，草稿）：目前只顯示路徑和 SHA-256；要不要另外列出 `resolved`（絕對路徑）；續跑後報告只顯示當次 manifest 的來源，要不要把先前幾次的來源也列出。這些待組員確認。合成數字不可當研究結果。

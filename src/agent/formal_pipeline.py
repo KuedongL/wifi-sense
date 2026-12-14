@@ -204,12 +204,25 @@ def breakdown_section(out_dir: Path, seeds, agents, holm: bool = False) -> str:
     return rb.render_markdown(res, title="分層、失敗原因、配對與時長（草稿）", base_level=2)
 
 
+def config_source_line(manifest: dict) -> str | None:
+    """manifest 有記錄 config_source（用 --config 時）才回傳一行；舊 manifest 沒有、或格式不對就回 None，不出錯。"""
+    rec = manifest.get(CONFIG_SOURCE_KEY) if isinstance(manifest, dict) else None
+    if not isinstance(rec, dict):
+        return None
+    path, sha = rec.get("path"), rec.get("sha256")
+    if not isinstance(path, str) or not path or not isinstance(sha, str) or not sha:
+        return None
+    clean = lambda t: t.replace("`", "'").replace("\n", " ")
+    return f"- 設定檔（--config）：`{clean(path)}`；SHA-256 `{clean(sha)}`（續跑時以此比對）"
+
+
 def build_report(out_dir: Path, manifest_path: Path, manifest: dict, audit: dict, summaries: dict) -> str:
     rows = [row for s in summaries.values() for row in s["trials"]]
     stats = result_stats.build_stats(rows)
     body = result_stats.render_markdown(stats, title="正式實驗流水線報告（草稿）")
     meta = ["", "## 這份報告的來源", "",
             f"- manifest：`{manifest_path.name}`（config_fingerprint `{manifest.get('config_fingerprint')}`）",
+            *filter(None, [config_source_line(manifest)]),
             f"- git commit：`{(manifest.get('git') or {}).get('commit')}`；"
             f"未提交檔案 {len((manifest.get('git') or {}).get('dirty') or [])} 個",
             f"- 稽核：{'完整' if audit['complete'] else '不完整'}；預期 {audit['counts']['expected']} 回合，"
