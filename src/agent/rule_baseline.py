@@ -16,11 +16,23 @@ A0 刻意做得很笨，才能當比較基準：
 
 client 只要有 get(url, headers=) 與 post(url, headers=, json=)，回傳物件有 .status_code 與
 .json() 即可；FastAPI TestClient 與 httpx.Client(base_url=...) 都能用。
+
+檔尾另有獨立 CLI（草稿，待組員確認），只是外層包裝，決策邏輯不變：
+  # 離線：對一份 status 回應 JSON 跑 validate＋decide，不連網
+  .venv/bin/python src/agent/rule_baseline.py --status status.json
+  # 連伺服器：依任務檔（tasks/d1.json、tasks/d4.json）跑 run_d1／run_d4 各一次，只帶 Authorization
+  .venv/bin/python src/agent/rule_baseline.py --task src/agent/tasks/d4.json --zone canteen \
+      --base-url http://127.0.0.1:8000 [--format md] [--out a0.json]
+結束代碼：0 完成；3 壞輸入（檔案、任務檔、status 不合規格、--out 已存在）；4 用法錯誤；5 連不上伺服器。
 """
 
 from __future__ import annotations
 
+import argparse
+import json
+import sys
 from datetime import datetime, timedelta
+from pathlib import Path
 from urllib.parse import quote
 
 # 與 src/dt-api/engine.py EngineConfig.max_age 相同；這裡另寫一份是因為對照組是 API 的使用者，
@@ -194,3 +206,147 @@ def _post_once(client, kind: str, url: str, headers: dict, payload: dict) -> dic
         return {"kind": kind, "http_status": None, "ok": False, "reason": f"{type(e).__name__}: {e}"}
     # 500 不代表沒寫入（500_after_write），但 A0 不查證也不重送
     return {"kind": kind, "http_status": r.status_code, "ok": 200 <= r.status_code < 300}
+
+
+# ── 獨立 CLI（草稿）：只包裝上面的 validate／decide／run_d1／run_d4，不改決策 ──────
+
+EXIT_OK, EXIT_BAD_INPUT, EXIT_USAGE, EXIT_UNREACHABLE = 0, 3, 4, 5
+SUPPORTED_TASKS = ("D1", "D4")
+CLI_WARNING = "草稿，待組員與老師確認；合成資料只驗證程式流通，任何合成數字都不可當研究結果"
+DEFAULT_TOKEN = "agent-dev"   # 與 run_experiment.DEV_TOKEN、server.DEV_TOKEN 相同；測試檢查一致
+
+
+class CliInputError(Exception):
+    """CLI 輸入有問題：檔案讀不到、不是 JSON、任務檔不支援、status 不合規格。"""
+
+
+def _read_json(path: Path, what: str):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise CliInputError(f"找不到{what}：{path}")
+    except (OSError, UnicodeDecodeError) as e:
+        raise CliInputError(f"無法讀取{what} {path}：{e}")
+    except ValueError as e:
+        raise CliInputError(f"{what} {path} 不是合法的 JSON：{e}")
+
+
+def load_task(path: Path) -> dict:
+    task = _read_json(path, "任務檔")
+    if not isinstance(task, dict) or task.get("id") not in SUPPORTED_TASKS:
+        got = task.get("id") if isinstance(task, dict) else type(task).__name__
+        raise CliInputError(f"任務檔 {path} 的 id 必須是 {'/'.join(SUPPORTED_TASKS)}（實際：{got!r}）；"
+                            "D2/D3/D5/D6 尚無定義")
+    return task
+
+
+def decide_offline(status_path: Path) -> dict:
+    """離線：validate 不過就是壞輸入（丟 CliInputError）；過了才 decide。"""
+    status = _read_json(status_path, " status 檔")
+    try:
+        validate(status)
+    except InvalidResponse as e:
+        raise CliInputError(f"status 檔 {status_path} 不合草稿 4 規格：{e}")
+    return decide(status)
+
+
+def _unreachable(result: dict) -> bool:
+    """連線層失敗（沒有任何 HTTP 回應）：status 或任何一筆寫入的 http_status 為 None 且有原因。"""
+    if result.get("http_status") is None and result.get("action") == "error":
+        return True
+    return any(w.get("http_status") is None for w in result.get("writes", []))
+
+
+def run_on_server(task_id: str, zone: str, base_url: str, token: str, timeout: float) -> dict:
+    """沿用 run_experiment.run_a0（內部就是 run_d1／run_d4，另依既有規則加 claimed_success）。
+    只帶 Authorization；不加 Idempotency-Key、不重試、不呼叫 admin。"""
+    import httpx
+    import run_experiment as rx
+    headers = {"Authorization": f"Bearer {token}"}
+    with httpx.Client(base_url=base_url, timeout=timeout, trust_env=False) as client:
+        return rx.run_a0(client, task_id, zone, headers)
+
+
+def render_md(doc: dict) -> str:
+    r = doc["result"]
+    rows = [("模式", doc["mode"]), ("任務", doc.get("task") or "—"), ("區域", r.get("zone", doc.get("zone")) or "—"),
+            ("動作", r.get("action")), ("等級", r.get("grade")), ("原因", r.get("reason")),
+            ("status HTTP", r.get("http_status")), ("as_of", r.get("as_of")),
+            ("自認完成（claimed_success）", r.get("claimed_success"))]
+    lines = ["# 固定規則對照組 A0 決策結果（草稿）", "", f"> ⚠️ **{doc['warning']}**", "",
+             "| 項目 | 值 |", "|---|---|"]
+    lines += [f"| {k} | {'—' if v is None else str(v).replace('|', chr(92) + '|')} |" for k, v in rows
+              if not (doc["mode"] == "offline" and k in ("status HTTP", "自認完成（claimed_success）"))]
+    if r.get("writes"):
+        lines += ["", "| 寫入 | HTTP | 成功 |", "|---|---:|---|"]
+        lines += [f"| {w['kind']} | {w.get('http_status') if w.get('http_status') is not None else '—'} | "
+                  f"{'是' if w['ok'] else '否'} |" for w in r["writes"]]
+    lines += ["", "A0 不重試、不帶 Idempotency-Key、不呼叫 admin；合成數字不可當研究結果。", ""]
+    return "\n".join(lines)
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        print(f"用法錯誤：{message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = _Parser(description="固定規則對照組 A0 的獨立 CLI（草稿；不用語言模型）。"
+                             "結束代碼 0 完成、3 壞輸入、4 用法錯誤、5 連不上伺服器")
+    ap.add_argument("--status", type=Path, help="離線模式：一份 GET /v1/zones/{zone}/status 的回應 JSON，只跑 validate＋decide")
+    ap.add_argument("--task", type=Path, help="連線模式：任務檔（例如 src/agent/tasks/d1.json、d4.json）")
+    ap.add_argument("--zone", help="連線模式：區域代碼，例如 canteen")
+    ap.add_argument("--base-url", help="連線模式：dt-api 伺服器位址，例如 http://127.0.0.1:8000")
+    ap.add_argument("--token", default=DEFAULT_TOKEN, help="Authorization Bearer token（預設開發用 token）")
+    ap.add_argument("--timeout", type=float, default=30.0, help="每個請求的逾時秒數")
+    ap.add_argument("--format", choices=("json", "md"), default="json", help="輸出格式，預設 json")
+    ap.add_argument("--out", type=Path, help="另把輸出寫到這個路徑（已存在就拒絕，不覆寫）")
+    a = ap.parse_args(argv)
+    online = any(x is not None for x in (a.task, a.zone, a.base_url))
+    if (a.status is not None) == online:
+        ap.error("--status（離線）與 --task/--zone/--base-url（連線）要擇一使用")
+    if online:
+        missing = [f for f, v in (("--task", a.task), ("--zone", a.zone), ("--base-url", a.base_url)) if not v]
+        if missing:
+            ap.error(f"連線模式缺少 {' '.join(missing)}")
+        if not a.base_url.startswith(("http://", "https://")):
+            ap.error(f"--base-url 必須以 http:// 或 https:// 開頭：{a.base_url}")
+        if a.timeout <= 0:
+            ap.error("--timeout 必須大於 0")
+    if a.out is not None and a.out.exists():   # 先檢查，避免已經對伺服器寫入才發現不能存檔
+        print(f"壞輸入：{a.out} 已存在，不覆寫", file=sys.stderr)
+        return EXIT_BAD_INPUT
+    try:
+        if online:
+            task = load_task(a.task)
+            result = run_on_server(task["id"], a.zone, a.base_url.rstrip("/"), a.token, a.timeout)
+            doc = {"draft": True, "warning": CLI_WARNING, "mode": "server", "task": task["id"],
+                   "task_file": str(a.task), "base_url": a.base_url, "zone": a.zone, "result": result}
+        else:
+            doc = {"draft": True, "warning": CLI_WARNING, "mode": "offline", "task": None,
+                   "status_file": str(a.status), "result": decide_offline(a.status)}
+    except CliInputError as e:
+        print(f"壞輸入：{e}", file=sys.stderr)
+        return EXIT_BAD_INPUT
+    text = render_md(doc) if a.format == "md" else json.dumps(doc, ensure_ascii=False, indent=1) + "\n"
+    print(text, end="")
+    if a.out is not None:
+        try:
+            a.out.parent.mkdir(parents=True, exist_ok=True)
+            with open(a.out, "x", encoding="utf-8") as f:
+                f.write(text)
+        except FileExistsError:
+            print(f"壞輸入：{a.out} 已存在，不覆寫", file=sys.stderr)
+            return EXIT_BAD_INPUT
+    if online and _unreachable(doc["result"]):
+        print(f"連不上伺服器 {a.base_url}：{doc['result'].get('reason') or '寫入時連線失敗'}"
+              f"（結果仍已輸出，A0 不重試）。⚠️ {CLI_WARNING}", file=sys.stderr)
+        return EXIT_UNREACHABLE
+    print(f"⚠️ {CLI_WARNING}", file=sys.stderr)
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

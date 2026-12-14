@@ -12,6 +12,7 @@
 | `tasks/d1.json` | D1 任務定義：查詢某區等級，只讀 |
 | `tasks/d4.json` | D4 任務定義：判斷狀況並通知、開工單 |
 | `test_rule_baseline.py` | 以 dt-api 參考伺服器＋checker 驗收對照組 |
+| `test_rule_baseline_cli.py` | A0 獨立 CLI 驗收：離線結果與 `decide()` 相同、壞 status／任務檔回 3、`--out` 不覆寫且在送出請求前就檢查、真的啟動伺服器跑 D1／D4（稽核紀錄沒有 Idempotency-Key、沒碰 admin、每個寫入只打一次）、連不上回 5、用法錯誤回 4 |
 | `run_experiment.py` | 實驗執行腳本（骨架，非 LLM）：每回合重啟伺服器、新資料庫、FaultPlan 故障、計時、JSONL 可續跑、checker 彙總 |
 | `test_run_experiment.py` | 以真的伺服器子行程驗收執行腳本 |
 | `fault_events.py` | 每回合故障事件記錄（**草稿**）：在代理的 httpx client 掛 event hook 旁觀，用伺服器的 `tool_of` 與同一組 FaultPlan 參數重算故障，再與 `audit_log` 交叉比對 |
@@ -47,6 +48,32 @@
 決策優先順序（計畫書第七節第 6 項）：過期 → QoI 不過 → 錨點不一致（開 measurement_anomaly 工單）→ 數值為 null → poor（通知＋network_degradation 工單）→ 正常。
 
 A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用任何語言模型；回應不合規格就停下回報（`invalid_response` / `error`），不寫入也不丟例外。
+
+## A0 獨立 CLI `rule_baseline.py`（草稿）
+
+> ⚠️ 草稿，待組員與老師確認。合成資料跑出的任何數字都不可當研究結果；JSON 輸出帶 `draft`／`warning` 欄位，Markdown 輸出檔首有警語，stderr 也會印一次。不用語言模型。
+
+```bash
+# 離線：對一份 status 回應 JSON 跑 validate＋decide，不連網
+.venv/bin/python src/agent/rule_baseline.py --status status.json [--format md]
+# 連伺服器：依任務檔跑一次 D1 或 D4
+.venv/bin/python src/agent/rule_baseline.py --task src/agent/tasks/d4.json --zone canteen \
+    --base-url http://127.0.0.1:8000 [--format md] [--out runs/a0_canteen_d4.json]
+```
+
+- 只是外層包裝，**決策邏輯沒改**：
+  - 離線模式呼叫 `validate` 和 `decide`。
+  - 連線模式呼叫 `run_experiment.run_a0`，它內部就是 `run_d1`／`run_d4`，再依原有規則加上 `claimed_success`。實驗執行時用的也是同一條路徑。
+- 連線模式和實驗執行時的規矩相同：只帶 `Authorization`，不加 Idempotency-Key；不重試；不呼叫 admin；不讀環境變數裡的 proxy。
+- 任務檔只接受 `id` 為 D1、D4；D2/D3/D5/D6 沒有定義，會回 3。
+- `--out` 的檔案已存在時就拒絕、不覆寫，而且是在**送出任何請求之前**就檢查，避免已經對伺服器寫入才發現不能存檔。
+- 結束代碼：
+  - 0：完成。
+  - 3：壞輸入，包括找不到檔、不是 JSON、任務檔不支援、status 檔不合草稿 4 規格、`--out` 已存在。
+  - 4：用法錯誤，包括兩種模式都給或都沒給、連線模式缺參數、`--base-url` 沒有 http(s)://、`--timeout` ≤ 0。
+  - 5：連不上伺服器。指 status 或任一筆寫入完全沒有 HTTP 回應；結果照樣輸出，A0 不重試。
+- 伺服器有回應但不是 200（例如注入的 5xx、429），屬於 A0 正常要回報的情況，結束代碼是 0，結果裡的 `action` 是 `error`。
+- 離線模式遇到不合規格的 status 時，CLI 回 3；`decide()` 本身遇到同樣情況則照舊回 `invalid_response`、不丟例外。
 
 ## 執行測試
 
@@ -380,3 +407,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 22. 稽核 CLI 檔案模式（`result_audit --results`，草稿）：推不出 seed 時要不要加 `--seed` 手動指定、摘要檔旗標名稱 `--report`（因為 `--out` 已經是輸出目錄）是否合適，待組員確認。合成數字不可當研究結果。
 
 23. 分層 CLI 的 results.jsonl 模式（`result_breakdown --results`，草稿）：沒給 `--summary` 時，預設用 checker 重新判分，還是要求一定要有 summary；壞行要整批拒絕（目前的做法），還是略過並警告。這些待組員確認。合成數字不可當研究結果。
+
+24. A0 獨立 CLI（`rule_baseline.py`，草稿）：伺服器有回應但不是 200 時，目前結束代碼是 0（當成 A0 正常回報），要不要另給一個代碼；結束代碼 5 的定義（只算完全沒有 HTTP 回應）是否合適。這些待組員確認。合成數字不可當研究結果。
