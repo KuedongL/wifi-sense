@@ -106,7 +106,10 @@ def test_config_equivalent_to_cli(tmp_path, snap, calls):
     c = write_cfg(tmp_path / "c.json", cfg_dict(out, snap, holm=True, breakdown_csv=True,
                                                  target_half_width=0.2, assumed_rate=0.7))
     assert fp.main(["--config", str(c)]) == fp.EXIT_OK
-    assert calls[0] == calls[1]
+    (cfg_cli, kw_cli), (cfg_file, kw_file) = calls
+    src = kw_file.pop("config_source")                       # 用 --config 時多帶設定檔來源，其餘完全相同
+    assert cfg_cli == cfg_file and kw_cli == kw_file and "config_source" not in kw_cli
+    assert src["path"] == str(c) and len(src["sha256"]) == 64
 
 
 # ── 優先序與 dry-run 來源 ─────────────────────────────────────────────────────

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -221,7 +222,9 @@ def build_report(out_dir: Path, manifest_path: Path, manifest: dict, audit: dict
 def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[str], None] = print,
              now=None, breakdown: bool = True, target_half_width: float | None = None,
              assumed_rate: float = DEFAULT_ASSUMED_RATE, breakdown_csv: bool = False,
-             holm: bool = False) -> PipelineResult:
+             holm: bool = False, config_source: dict | None = None) -> PipelineResult:
+    """config_source：只有用 --config 時才給（{"path", "resolved", "sha256"}），會記進 manifest，
+    續跑時與先前 manifest 比對；None（預設）時行為與原本完全相同。"""
     outputs: dict[str, str] = {}
     errors = check_reserved(cfg)
     if holm and not breakdown:
@@ -247,6 +250,12 @@ def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[s
         except ed.DesignError as e:
             return _fail(EXIT_PREFLIGHT, "預檢", [f"設計檢查參數不合理：{e}"], outputs)
         log("  " + describe_design_check(dc).replace("\n", "\n  "))
+    if config_source is not None and cfg.resume:
+        errs, note = check_config_source(cfg.out_dir, config_source)
+        if errs:
+            return _fail(EXIT_PREFLIGHT, "預檢", errs, outputs)
+        if note:
+            log(f"  注意：{note}")
     if dry_run:
         log(describe_plan(cfg, breakdown_csv=breakdown_csv, holm=holm))
         log("--dry-run：只印計畫，沒有產生任何檔案。")
@@ -255,6 +264,8 @@ def pipeline(cfg: pf.PreflightConfig, *, dry_run: bool = False, log: Callable[[s
         manifest = pf.build_manifest(cfg, now=now)
     except pf.PreflightError as e:
         return _fail(EXIT_PREFLIGHT, "預檢", e.errors, outputs)
+    if config_source is not None:   # 新增的頂層欄位；不進 config_fingerprint，舊 manifest 沒有這欄也照常讀
+        manifest[CONFIG_SOURCE_KEY] = dict(config_source)
     mpath = pf.write_manifest(manifest, cfg.out_dir / pf.MANIFEST_NAME)
     outputs["manifest"] = str(mpath)
     log(f"  manifest：{mpath}")
@@ -375,8 +386,17 @@ REQUIRED = ("out", "snapshot", "seeds", "reps", "fault_rate")
 
 def load_config_file(path: Path) -> dict:
     """讀設定檔並逐欄檢查；有任何問題就丟 ConfigError（一次列出全部問題），不碰任何其他檔案。"""
+    return read_config_file(path)[0]
+
+
+def read_config_file(path: Path) -> tuple[dict, dict]:
+    """同 load_config_file，另回傳 config_source（路徑與內容 SHA-256）。雜湊與解析用同一份位元組，
+    不會讀到兩個版本。"""
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = Path(path).read_bytes()
+        source = {"path": str(path), "resolved": str(Path(path).resolve()),
+                  "sha256": hashlib.sha256(data).hexdigest()}
+        raw = json.loads(data.decode("utf-8"))
     except FileNotFoundError:
         raise ConfigError(f"找不到設定檔：{path}")
     except (OSError, UnicodeDecodeError) as e:
@@ -407,7 +427,28 @@ def load_config_file(path: Path) -> dict:
             out[k] = got
     if errors:
         raise ConfigError("；".join(errors))
-    return out
+    return out, source
+
+
+CONFIG_SOURCE_KEY = "config_source"
+
+
+def check_config_source(out_dir: Path, source: dict) -> tuple[list[str], str | None]:
+    """續跑＋--config：與輸出目錄最新一份 manifest 記錄的設定檔雜湊比對。
+    回傳 (錯誤, 提醒)。先前 manifest 沒記錄（舊版或當時沒用 --config）時無從比對，只提醒不拒絕；
+    參數是否一致仍由既有的 config_fingerprint 檢查把關。"""
+    found = pf.latest_manifest(out_dir)
+    if found is None:
+        return [], None
+    mpath, prev = found
+    rec = prev.get(CONFIG_SOURCE_KEY)
+    if not isinstance(rec, dict) or not rec.get("sha256"):
+        return [], f"先前的 manifest（{mpath.name}）沒有記錄設定檔，無法比對設定檔雜湊；只依 config_fingerprint 檢查參數"
+    if rec["sha256"] != source["sha256"]:
+        return [f"續跑模式：設定檔內容與先前 manifest 不符（{mpath.name} 記錄 {rec.get('path')} "
+                f"sha256={rec['sha256']}，本次 {source['path']} sha256={source['sha256']}）；"
+                "請改用原本的設定檔，或換一個輸出目錄"], None
+    return [], None
 
 
 def merge_config(ap, cli: dict, from_file: dict) -> tuple[argparse.Namespace, dict]:
@@ -428,8 +469,10 @@ def merge_config(ap, cli: dict, from_file: dict) -> tuple[argparse.Namespace, di
     return argparse.Namespace(**merged), sources
 
 
-def describe_effective_config(a: argparse.Namespace, sources: dict, path: Path) -> str:
+def describe_effective_config(a: argparse.Namespace, sources: dict, path: Path, sha256: str | None = None) -> str:
     lines = [f"⚠️ {WARNING}", f"最終生效設定（設定檔 {path}；優先序 CLI > 設定檔 > 預設）："]
+    if sha256:
+        lines.append(f"  設定檔 sha256 = {sha256}（實際執行時記入 manifest 的 {CONFIG_SOURCE_KEY}）")
     for k in CONFIG_FIELDS:
         v = getattr(a, k)
         lines.append(f"  - {k} = {'null' if v is None else v}（來源：{sources[k]}）")
@@ -485,7 +528,7 @@ def main(argv: list[str] | None = None) -> int:
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--config", type=Path)
     known, _ = pre.parse_known_args(argv)
-    sources = None
+    sources = config_source = None
     if known.config is None:
         ap = _build_parser()             # 沒給 --config：與原本完全相同
         a = ap.parse_args(argv)
@@ -493,7 +536,7 @@ def main(argv: list[str] | None = None) -> int:
         ap = _build_parser(for_config=True)
         cli = vars(ap.parse_args(argv))
         try:
-            from_file = load_config_file(known.config)
+            from_file, config_source = read_config_file(known.config)
         except ConfigError as e:
             print(f"設定檔錯誤（未執行任何步驟、未產生任何檔案）：{e}", file=sys.stderr)
             return EXIT_USAGE
@@ -508,10 +551,11 @@ def main(argv: list[str] | None = None) -> int:
                              agents=pf._csv(a.agents), tasks=pf._csv(a.tasks), faults=pf._csv(a.faults),
                              zones=pf._csv(a.zones) if a.zones else None, snapshot=a.snapshot, resume=a.resume)
     if sources is not None and a.dry_run:
-        print(describe_effective_config(a, sources, known.config))
+        print(describe_effective_config(a, sources, known.config, config_source["sha256"]))
     result = pipeline(cfg, dry_run=a.dry_run, breakdown=not a.no_breakdown,
                       target_half_width=a.target_half_width, assumed_rate=a.assumed_rate,
-                      breakdown_csv=a.breakdown_csv, holm=a.holm)
+                      breakdown_csv=a.breakdown_csv, holm=a.holm,
+                      **({} if config_source is None else {"config_source": config_source}))
     if result.ok:
         print(f"完成。⚠️ {WARNING}")
     else:

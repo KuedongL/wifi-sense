@@ -35,6 +35,7 @@
 | `test_seed_breakdown.py` | 逐 seed 對照驗收：多 seed 分列、unknown、空資料、Wilson 重用、Markdown 與報告嵌入、預設合併口徑未改 |
 | `test_infra_sensitivity.py` | infra_error 敏感度對照驗收：兩種分母、Wilson 重用、預設口徑未改、舊紀錄安全處理、Markdown 與報告嵌入 |
 | `test_report_breakdown.py` | 報告整合與時長驗收：report.md 預設附分層／失敗原因／配對不適用／時長、`--no-breakdown`、舊 results 歸 not_recorded、mean/median/p95 算法、缺值壞值略過 |
+| `test_pipeline_config_manifest.py` | 設定檔來源記入 manifest 驗收（真的啟動伺服器）：記下路徑和 SHA-256、指紋和等價 CLI 相同、不用 `--config` 時 manifest 沒有新欄位、續跑時設定檔不符回 10 且不動既有檔案（含 dry-run）、相同設定檔續跑正常、舊 manifest 續跑只提醒、`result_audit` 判定完整 |
 | `test_pipeline_config.py` | 流水線 `--config` 驗收：欄位與既有參數一致、範例檔有效且標草稿、不給 `--config` 時不變、等價設定檔與 CLI 讓流水線收到相同參數、CLI 優先、dry-run 印來源且不產檔、未知欄位／型別錯誤／壞 JSON／缺檔回 4 且無副作用 |
 | `configs/formal_example.json` | `formal_pipeline --config` 範例設定檔（**草稿**；數值只是範例，合成數字不可當研究結果） |
 | `test_pipeline_holm.py` | 流水線 Holm 驗收：預設報告不變、dry-run 顯示、單一代理標不適用、兩代理時與 `result_breakdown --holm` 輸出相同、與 `--no-breakdown` 衝突、失敗停在報告（40） |
@@ -316,7 +317,21 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - CLI 和設定檔都沒提供必要參數，或合併後出現 `--holm` 加 `--no-breakdown` 的衝突，同樣回 4。
   - `--config` 搭配 `--dry-run` 時，會在計畫前多印「最終生效設定」，每個欄位標示來源（CLI／設定檔／預設）。
   - 設定檔裡的相對路徑以**目前工作目錄**為準，和 CLI 相同，不是以設定檔所在位置為準。
-  - 範例檔 `configs/formal_example.json` 標明草稿；裡面的數值只是範例，不是正式參數，合成數字不可當研究結果。設定檔本身不寫進 manifest，所以預檢指紋和原本相同。
+  - 範例檔 `configs/formal_example.json` 標明草稿；裡面的數值只是範例，不是正式參數，合成數字不可當研究結果。
+  - **設定檔來源寫進 manifest（草稿，待組員確認）**：
+    - 用 `--config` 時，`preflight_manifest*.json` 多一個頂層欄位：
+      `"config_source": {"path": 命令列給的路徑, "resolved": 絕對路徑, "sha256": 檔案位元組的 SHA-256}`。
+      雜湊和解析用的是同一份讀進來的內容。
+    - **向後相容**：
+      - 這個欄位不放進 `config`，也不算進 `config_fingerprint`。所以 config_id、`--require-preflight` 比對、`result_audit` 的判定都和原本相同，有測試確認。
+      - 不用 `--config` 時，manifest 沒有這個欄位，內容和原本完全相同。
+      - 舊 manifest 沒有這個欄位，照樣能讀、能續跑。
+    - **續跑時比對**：`--resume` 加 `--config` 時，會和輸出目錄最新的一份 manifest 比對雜湊。
+      - **內容不同就在預檢拒絕**，回 10，沿用「續跑時 config_fingerprint 不符」的結束代碼。這時不寫新的 manifest，也不動既有結果，`--dry-run` 也一樣會擋下。
+      - 只改 `_comment` 也算內容不同。
+      - 先前的 manifest 沒有記錄設定檔時（舊版，或當時沒用 `--config`），沒辦法比對雜湊，只提醒、不拒絕；參數是否一致仍由既有的 `config_fingerprint` 檢查把關。
+      - 續跑時沒用 `--config` 的話，照原本規則，不比對雜湊。
+    - `--dry-run` 的「最終生效設定」也會印出設定檔的 sha256。
 - **Holm 校正（opt-in，草稿）**：加 `--holm` 才在 `report.md` 的配對比較章節附上 Holm-Bonferroni 校正 p。預設不附，報告和原本相同。
   - 直接用 `result_breakdown` 原本的實作（`breakdown(..., holm_correction=True)`），比較族和缺失處理都相同，見下方 `result_breakdown` 章節。
   - 目前流水線只有 rule_baseline 一個代理，配對比較不適用。開 `--holm` 時，報告會在「配對比較：不適用」寫明 Holm 校正也不適用（m＝0），不會產生假的 p 值。
@@ -489,4 +504,11 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 
 26. CI（`.github/workflows/test.yml`，草稿）：觸發範圍要不要限縮到特定分支（目前所有分支的 push 和所有 PR 都會跑）、要不要加 Windows／其他 Python 版本、要不要設成合併前必須通過；`requirements.txt` 裡 pytest、pyyaml、openapi-spec-validator 沒有固定版本，要不要鎖版本。這些待組員確認。合成數字不可當研究結果。
 
-27. 流水線設定檔（`formal_pipeline --config`，草稿）：設定檔錯誤沿用結束代碼 4 是否合適；相對路徑要以工作目錄為準（目前的做法），還是以設定檔所在位置為準；要不要把設定檔內容或雜湊寫進 manifest（目前不寫，指紋不變）；CLI 沒辦法關掉設定檔已開啟的布林旗標，這樣是否可以接受。這些待組員確認。範例數值不是正式參數，合成數字不可當研究結果。
+27. 流水線設定檔（`formal_pipeline --config`，草稿）：設定檔錯誤沿用結束代碼 4 是否合適；相對路徑要以工作目錄為準（目前的做法），還是以設定檔所在位置為準；設定檔雜湊目前另外記在 manifest 的 `config_source`，不改指紋，細節見第 28 點；CLI 沒辦法關掉設定檔已開啟的布林旗標，這樣是否可以接受。這些待組員確認。範例數值不是正式參數，合成數字不可當研究結果。
+
+28. 設定檔來源記入 manifest（`config_source`，草稿）：
+    - 續跑時雜湊不符，目前回 10（和指紋不符相同），還是要改成 4。
+    - 雜湊目前是整個檔案的位元組，只改 `_comment` 或排版也會被拒絕；要不要改成只算正規化後的參數。
+    - 先前 manifest 沒有記錄設定檔時，目前只提醒、不拒絕。
+    - 續跑時沒用 `--config`，但先前的 manifest 有記錄設定檔，目前允許續跑。
+    這些待組員確認。合成數字不可當研究結果。
