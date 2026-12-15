@@ -13,6 +13,7 @@
 | `tasks/d4.json` | D4 任務定義：判斷狀況並通知、開工單 |
 | `test_rule_baseline.py` | 以 dt-api 參考伺服器＋checker 驗收對照組 |
 | `test_cli_json_index.py` | `--json` 一致性（草稿）：9 個支援 `--json` 的 CLI 的 `--help` 都列出 `--json` 並標 opt-in 和草稿；README 索引表對應列有提到 `--json`；`--json` 一覽表的 schema 與程式常數相同；沒支援 `--json` 的 CLI 的 `--help` 不出現 `--json` |
+| `test_cross_cli_json.py` | 跨 CLI `--json` 一致性整合驗收（草稿，待組員確認）：真的跑 rule_baseline × D1/D4 × canteen × seed 0 × 2 回合（合成資料、故障率 0），依序 `formal_pipeline --json` 實際執行，再把同一個輸出目錄餵給 `result_audit --json`、`result_stats --json`、`result_breakdown --json`；檢查四份 JSON 的回合數、成功／失敗計數、稽核完整性、輸出路徑（同一批 manifest／summary.json／results.jsonl）一致；四份皆為嚴格 JSON、含草稿與「不可當研究結果」標示、不附可否重試欄位；後三個唯讀 CLI 不改動輸出目錄。只加驗收，不改預設行為；合成數字不可當研究結果 |
 | `test_cli_help.py` | CLI 一致性檢查：9 個 CLI 模組（含 `run_experiment` 的 3 個子指令）的 `--help`／`-h` 結束代碼 0、有 usage、stderr 為空；前後比對暫存目錄與 `src/`、`runs/`，確認沒有產生或改動檔案 |
 | `test_rule_baseline_json.py` | A0 CLI `--json` 驗收：離線 6 種狀況的摘要與 `decide()` 一致；預設 `--format json`／`md` 不變；`--json --format md` 回 4；`--out` 寫同一份摘要、不覆寫、在請求前檢查；壞 status（4 種）與壞任務檔回 3 並附錯誤 JSON、不留檔；用法錯誤（含縮寫）回 4 並附 JSON；真的啟動伺服器跑 D1／D4（沒有 Idempotency-Key）；連不上回 5；不附可否重試欄位；以腳本執行 |
 | `test_rule_baseline_cli.py` | A0 獨立 CLI 驗收：離線結果與 `decide()` 相同、壞 status／任務檔回 3、`--out` 不覆寫且在送出請求前就檢查、真的啟動伺服器跑 D1／D4（稽核紀錄沒有 Idempotency-Key、沒碰 admin、每個寫入只打一次）、連不上回 5、用法錯誤回 4 |
