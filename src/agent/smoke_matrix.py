@@ -23,6 +23,8 @@ JSONL 可續跑、summarize 交給 checker 判定並算 result_stats。本檔只
 用法（在專案根目錄）：
   .venv/bin/python src/agent/smoke_matrix.py                       # 輸出到 runs/smoke/
   .venv/bin/python src/agent/smoke_matrix.py --zones canteen --reps 1
+  # opt-in（草稿）：進度改印到 stderr，stdout 只印一份 JSON 摘要；寫出的檔案與結束代碼不變
+  .venv/bin/python src/agent/smoke_matrix.py --zones canteen --reps 1 --json
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ import dataclasses
 import json
 import sqlite3
 import sys
+import traceback
 from pathlib import Path
 from typing import Callable
 
@@ -140,17 +143,72 @@ def render_report(combined: dict) -> str:
     return "\n".join(lines)
 
 
-def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(description="冒煙矩陣（草稿）：rule_baseline × D1/D4 × 4 組 FaultPlan")
+# ── opt-in --json（草稿）─────────────────────────────────────────────────────
+
+JSON_SCHEMA = "smoke_matrix.summary/1"
+SYNTHETIC_NOTE = "合成數字不可當研究結果"
+EXIT_ERROR, EXIT_ARGPARSE = 1, 2      # 沿用原本：未攔截的例外 1、argparse 用法錯誤 2
+
+
+def summary_json(combined: dict, out: Path) -> str:
+    """與 smoke_summary.json 同一份資料（run_smoke 的回傳值），另加 schema、警語與輸出路徑；不另算。"""
+    doc = {"schema": JSON_SCHEMA, "draft": True, "warning": combined["note"], "synthetic_note": SYNTHETIC_NOTE,
+           "ok": True, "exit_code": 0, "error": None,
+           "outputs": {"dir": str(out), "summary": str(out / "smoke_summary.json"), "report": str(out / "report.md")},
+           **{k: v for k, v in combined.items() if k not in ("draft", "note")}}
+    return json.dumps(doc, ensure_ascii=False, indent=1, allow_nan=False) + "\n"
+
+
+def error_json(message: str, exit_code: int) -> str:
+    return json.dumps({"schema": JSON_SCHEMA, "draft": True, "warning": result_stats.DRAFT_NOTE,
+                       "synthetic_note": SYNTHETIC_NOTE, "ok": False, "exit_code": exit_code, "error": message},
+                      ensure_ascii=False, indent=1) + "\n"
+
+
+def _wants_json(argv: list[str]) -> bool:
+    """argparse 允許縮寫（--js 等於 --json）；本 CLI 只有 --json 以 --j 開頭。"""
+    return any(x.startswith("--j") and "--json".startswith(x.split("=", 1)[0]) for x in argv)
+
+
+class _Parser(argparse.ArgumentParser):
+    """與 argparse 預設相同（stderr 印 usage 與錯誤、結束代碼 2）；只在帶 --json 時 stdout 另給錯誤 JSON。"""
+    json_errors = False
+
+    def error(self, message):
+        if self.json_errors:
+            print(error_json(f"用法錯誤：{message}", EXIT_ARGPARSE), end="")
+        super().error(message)
+
+
+def _err(msg: str) -> None:
+    print(msg, file=sys.stderr)
+
+
+def main(argv: list[str] | None = None) -> int | None:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    ap = _Parser(description="冒煙矩陣（草稿）：rule_baseline × D1/D4 × 4 組 FaultPlan")
+    ap.json_errors = _wants_json(argv)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--snapshot", type=Path, help="預設在 <out>/snapshot 產生合成快照")
     ap.add_argument("--zones", help="逗號分隔；預設為 oracle.json 有情境真值的所有區域")
     ap.add_argument("--reps", type=int, default=2)
+    ap.add_argument("--json", action="store_true",
+                    help="opt-in（草稿）：進度改印到 stderr，stdout 只印一份 JSON 摘要（同 smoke_summary.json 加 schema 與警語）；"
+                         "寫出的檔案與結束代碼不變")
     a = ap.parse_args(argv)
+    if a.json:
+        try:
+            combined = run_smoke(a.out, a.snapshot, a.zones.split(",") if a.zones else None, a.reps, log=_err)
+        except Exception as e:                 # 原本會變成未攔截例外（結束代碼 1）；--json 時照樣回 1，另給錯誤 JSON
+            traceback.print_exc()
+            print(error_json(f"{type(e).__name__}: {e}", EXIT_ERROR), end="")
+            return EXIT_ERROR
+        print(summary_json(combined, a.out), end="")
+        return 0
     combined = run_smoke(a.out, a.snapshot, a.zones.split(",") if a.zones else None, a.reps)
     print(render_report(combined))
     print(f"報告：{a.out / 'report.md'}")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())                           # 不加 --json 時 main() 回 None，結束代碼仍是 0

@@ -12,7 +12,7 @@
 | `tasks/d1.json` | D1 任務定義：查詢某區等級，只讀 |
 | `tasks/d4.json` | D4 任務定義：判斷狀況並通知、開工單 |
 | `test_rule_baseline.py` | 以 dt-api 參考伺服器＋checker 驗收對照組 |
-| `test_cli_json_index.py` | `--json` 一致性（草稿）：7 個支援 `--json` 的 CLI 的 `--help` 都列出 `--json` 並標 opt-in 和草稿；README 索引表對應列有提到 `--json`；`--json` 一覽表的 schema 與程式常數相同；沒支援 `--json` 的 CLI 的 `--help` 不出現 `--json` |
+| `test_cli_json_index.py` | `--json` 一致性（草稿）：8 個支援 `--json` 的 CLI 的 `--help` 都列出 `--json` 並標 opt-in 和草稿；README 索引表對應列有提到 `--json`；`--json` 一覽表的 schema 與程式常數相同；沒支援 `--json` 的 CLI 的 `--help` 不出現 `--json` |
 | `test_cli_help.py` | CLI 一致性檢查：9 個 CLI 模組（含 `run_experiment` 的 3 個子指令）的 `--help`／`-h` 結束代碼 0、有 usage、stderr 為空；前後比對暫存目錄與 `src/`、`runs/`，確認沒有產生或改動檔案 |
 | `test_rule_baseline_json.py` | A0 CLI `--json` 驗收：離線 6 種狀況的摘要與 `decide()` 一致；預設 `--format json`／`md` 不變；`--json --format md` 回 4；`--out` 寫同一份摘要、不覆寫、在請求前檢查；壞 status（4 種）與壞任務檔回 3 並附錯誤 JSON、不留檔；用法錯誤（含縮寫）回 4 並附 JSON；真的啟動伺服器跑 D1／D4（沒有 Idempotency-Key）；連不上回 5；不附可否重試欄位；以腳本執行 |
 | `test_rule_baseline_cli.py` | A0 獨立 CLI 驗收：離線結果與 `decide()` 相同、壞 status／任務檔回 3、`--out` 不覆寫且在送出請求前就檢查、真的啟動伺服器跑 D1／D4（稽核紀錄沒有 Idempotency-Key、沒碰 admin、每個寫入只打一次）、連不上回 5、用法錯誤回 4 |
@@ -55,6 +55,7 @@
 | `test_experiment_design.py` | 估算驗收：與 `result_stats.wilson` 一致、反推為最小 n、單調性、邊界（p＝0/1、半寬過小/過大）、CLI 煙霧 |
 | `result_breakdown.py` | 分層與配對統計（**草稿**）：依 (代理, 任務, 區域) 與 (代理, 任務, 故障類型) 分層、checker 失敗原因拆解、兩代理配對比較加 McNemar exact；只讀 summary.json |
 | `test_result_breakdown.py` | 分層驗收：分層數字、Wilson 一致且重用、reasons 計數口徑、配對四格與 McNemar 手算值、目錄掃描不重複、CLI 與拒絕覆寫 |
+| `test_smoke_matrix_json.py` | 冒煙矩陣 `--json` 驗收（真的啟動伺服器，canteen × 1 回合）：stdout 只有一份嚴格 JSON、內容與 `smoke_summary.json` 相同、進度改到 stderr；寫出的檔案與不加 `--json` 相同；預設輸出與回傳值不變；`--reps 0`；壞快照與壞區域回 1 並附錯誤 JSON；argparse 錯誤（含縮寫）回 2 並附 JSON |
 | `test_smoke_matrix.py` | 冒煙矩陣整合測試：真的啟動伺服器子行程，驗證重啟、故障注入、checker、統計、報告、續跑整條鏈；不依賴網路 |
 | `test_task_checker_link.py` | 任務 JSON ↔ 伺服器路由 ↔ checker 銜接：output_format 是合法 JSON Schema、A0 在有無故障下的輸出都符合格式並能交給 checker 判定 |
 
@@ -70,7 +71,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 |---|---|---|---|---|
 | `rule_baseline.py` | A0 單次決策 | 離線：`--status`（status 回應 JSON）；連線：`--task`、`--zone`、`--base-url` | stdout 印 JSON 或 md；`--json` 改印精簡摘要；可加 `--out`（不覆寫） | 0 完成、3 壞輸入、4 用法、5 連不上伺服器 |
 | `run_experiment.py` | 執行回合、彙總 | `run`：`--snapshot`、`--out`；`summarize`、`stats`：`--out` | `results.jsonl`（可續跑）、`summary.json`、統計表 | 0 成功；錯誤時印訊息後回 1；argparse 用法錯誤回 2 |
-| `smoke_matrix.py` | 冒煙矩陣：A0 × D1/D4 × 4 組 FaultPlan | `--out`（預設 `runs/smoke/`）、`--snapshot`、`--zones`、`--reps` | summary 和 md 報告 | 0 成功；未攔截的例外回 1；argparse 用法錯誤回 2 |
+| `smoke_matrix.py` | 冒煙矩陣：A0 × D1/D4 × 4 組 FaultPlan | `--out`（預設 `runs/smoke/`）、`--snapshot`、`--zones`、`--reps` | summary 和 md 報告；`--json` 時 stdout 改印 JSON 摘要（檔案照寫） | 0 成功；未攔截的例外回 1；argparse 用法錯誤回 2 |
 | `experiment_preflight.py` | 正式實驗前的檢查，產生 manifest | `--out`、`--seeds`、`--reps`、`--fault-rate` 等 | `manifest.json`（拒絕覆蓋既有結果）；`--json` 時 stdout 另印 JSON 摘要（manifest 照寫） | 0 通過；2 預檢失敗；argparse 用法錯誤也是 2 |
 | `experiment_design.py` | 估算 Wilson 半寬、回合數、時長 | `--p`、`--target-half-width`、`--seeds`、`--reps` 等 | stdout 對照表；`--json` 改印 JSON；不執行回合、不寫檔 | 0 成功、4 用法 |
 | `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，或用 `--config` 設定檔（CLI 優先）；可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`）；`--json`（只能和 `--dry-run` 併用）只在 stdout 印 JSON 計畫、不產檔 | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
@@ -78,7 +79,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `result_stats.py` | 依 (代理, 任務) 算成功率、Wilson 區間 | summary.json 或其所在目錄 | stdout md；`--json` 改輸出 JSON；可加 `--out`（不覆寫） | 0 成功、3 檔案／欄位錯誤、4 用法 |
 | `result_breakdown.py` | 分層、失敗原因、配對；可選 Holm 校正 | `--inputs`（summary）或 `--results`（results.jsonl，可加 `--summary`） | stdout 或 `--out` md；`--json` 改輸出 JSON（可和 `--holm`、`--csv` 併用）；可加 `--csv`（都不覆寫） | 0 成功、3 檔案錯誤、4 用法 |
 
-**`--json` 一覽（opt-in，草稿，待組員確認）**：下列 7 個 CLI 支援 `--json`。不加 `--json` 時，預設輸出和結束代碼都不變。JSON 開頭都有 `schema`、`draft`、`warning` 這幾欄，`warning` 是草稿警語，寫明合成數字不可當研究結果。`test_cli_json_index.py` 會檢查以下三件事：每個模組的 `--help` 有列出 `--json` 並標 opt-in 和草稿；上面索引表該列有提到 `--json`；這張表的 schema 名稱與程式裡的常數相同。
+**`--json` 一覽（opt-in，草稿，待組員確認）**：下列 8 個 CLI 支援 `--json`。不加 `--json` 時，預設輸出和結束代碼都不變。JSON 開頭都有 `schema`、`draft`、`warning` 這幾欄，`warning` 是草稿警語，寫明合成數字不可當研究結果。`test_cli_json_index.py` 會檢查以下三件事：每個模組的 `--help` 有列出 `--json` 並標 opt-in 和草稿；上面索引表該列有提到 `--json`；這張表的 schema 名稱與程式裡的常數相同。
 
 | 模組 | `--json` 的 schema | 備註 |
 |---|---|---|
@@ -89,6 +90,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `experiment_preflight.py` | `experiment_preflight.summary/1` | manifest 照常寫入；失敗時 stdout 也有 JSON |
 | `rule_baseline.py` | `rule_baseline.summary/1` | `--out` 是印出並寫同一份；不可和 `--format md` 併用；不附可否重試欄位 |
 | `formal_pipeline.py` | `formal_pipeline.plan/1` | **只能和 `--dry-run` 併用**（單獨用回 4）；印 dry-run 計畫，不產生任何檔案 |
+| `smoke_matrix.py` | `smoke_matrix.summary/1` | 照常跑矩陣並寫檔；進度改印到 stderr，stdout 只有 JSON（同 `smoke_summary.json` 加 schema 與警語） |
 
 結束代碼目前**並不一致**：較新的 CLI 都用「3 檔案錯誤、4 用法錯誤」；`run_experiment`、`smoke_matrix`、`experiment_preflight` 則沿用 argparse 的預設（用法錯誤回 2，其他錯誤回 1 或 2）。這次只記錄現況，沒有改，見待確認第 25 點。
 
@@ -274,6 +276,18 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 - 整條鏈沿用 `run_experiment`（每回合重啟伺服器、新資料庫、伺服器端注入故障、JSONL 可續跑、checker 判定、`result_stats` 統計），本檔只排矩陣與出報告。每組設定各一個子資料夾，因此各自可續跑；重跑同一指令只會補沒跑完的回合，報告重新產生。
 - 輸出：`runs/smoke/<設定>/`（`results.jsonl`、`summary.json`、`dbs/`、`logs/`，格式同 `run_experiment`）、`runs/smoke/smoke_summary.json`（各設定的統計＋實際注入的故障次數，從各回合資料庫唯讀統計）、`runs/smoke/report.md`。`runs/` 已在 `.gitignore`。
 - 整合測試 `test_smoke_matrix.py` 只跑 1 區（canteen）× 2 回合 × 4 組設定，約 25 秒。測試把 proxy 環境變數設成連不上的位址，若有任何請求走外部網路就會失敗；並檢查每回合的伺服器紀錄、資料庫、工具呼叫計數從 1 開始、注入的故障只限該組允許的種類、checker 判定與統計一致、報告的警語與表格、重跑時全部跳過且報告不變。
+- **機器可讀摘要（opt-in `--json`，草稿，待組員確認）**：
+  - 不加 `--json` 時，stdout（進度和 Markdown 報告）、寫出的檔案和結束代碼都不變。我拿改版前的程式，對 5 組參數比對過：小矩陣、`--reps 0`、不存在的區域、快照不存在、argparse 錯誤。比對 stdout 時遮掉每回合秒數，`smoke_summary.json` 則去掉時長欄位後比對結構。唯一的差異是用法錯誤時 usage 行多了 `[--json]`。
+  - 加 `--json`：**矩陣照常跑，檔案照常寫**，包括各設定子目錄、`smoke_summary.json`、`report.md`，有測試比對檔案清單。進度改印到 stderr，stdout 只印一份嚴格 JSON（`smoke_matrix.summary/1`）。
+  ```bash
+  .venv/bin/python src/agent/smoke_matrix.py --zones canteen --reps 1 --json
+  ```
+  - JSON 內容就是 `smoke_summary.json` 那一份資料，不另外計算，另外加上：`schema`、`draft`、`warning`、`synthetic_note`（「合成數字不可當研究結果」）、`ok`、`exit_code`、`error`，以及 `outputs`（輸出目錄、summary 檔與報告的路徑）。
+  - 錯誤時沿用原本的結束代碼：
+    - 未攔截的例外回 1，例如快照不存在、`--zones` 給了 oracle 沒有的區域。stderr 照樣印完整的錯誤追蹤，stdout 另印一份錯誤 JSON。
+    - 已經寫出的部分檔案，和原本一樣不會清掉。例如不存在的區域，第一組設定執行到一半才失敗。
+    - argparse 用法錯誤回 2，stdout 另印錯誤 JSON。`--js` 也算 `--json`。
+  - 不加 `--json` 時，例外照舊不攔截，`main()` 也照舊回傳 None。
 
 ## 正式實驗前檢查 `experiment_preflight.py`（草稿）
 
@@ -702,3 +716,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 35. A0 CLI `--json`（`rule_baseline`，草稿）：摘要只收部分欄位（不含 `evidence`、完整 `writes` 回應），要不要全收；`--json --format md` 目前當用法錯誤；`--json --out` 沿用「stdout 印、同時寫檔」，與其他 CLI 的 `--out`（寫檔、stdout 不印）不同；離線結果的 `zone`、`as_of` 取自 `evidence_ref`。這些待組員確認。摘要不附可否重試欄位。合成數字不可當研究結果。
 
 36. 流水線 dry-run JSON（`formal_pipeline --dry-run --json`，草稿）：`--json` 目前只能和 `--dry-run` 併用，實際執行時要不要也提供 JSON 摘要；schema 取名 `plan/1`，和其他 CLI 的 `summary/1` 不同；JSON 取代文字輸出，沒有提供兩者同時輸出；為了讓 `--json` 也算執行方式，`test_pipeline_config.py` 的欄位對照測試把 `json` 和 `dry_run` 一起排除。這些待組員確認。合成數字不可當研究結果。
+
+37. 冒煙矩陣 `--json`（`smoke_matrix`，草稿）：錯誤時沿用原本結束代碼 1（例外）和 2（argparse），沒有改成 3／4；`--reps 0` 和原本一樣當成完成（0 回合）；不存在的區域要等執行到一半才失敗，留下部分檔案，沿用原本行為沒有先檢查；JSON 取代文字報告輸出，報告仍寫在 `report.md`。這些待組員確認。合成數字不可當研究結果。
