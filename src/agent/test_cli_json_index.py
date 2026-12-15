@@ -2,9 +2,9 @@
 """執行：python -m pytest src/agent -q（在專案根目錄）。
 
 --json 一致性與索引檢查（草稿，待組員確認）：
-- 8 個支援 opt-in --json 的 CLI（formal_pipeline 只能與 --dry-run 併用），--help（以腳本執行）都列出 --json 選項，說明標明 opt-in 與草稿；
+- 9 個支援 opt-in --json 的 CLI（formal_pipeline 只能與 --dry-run 併用；run_experiment 的 --json 在每個子指令上），--help（以腳本執行）都列出 --json 選項，說明標明 opt-in 與草稿；
 - 其餘 CLI 的 --help 不出現 --json（避免索引與實作不一致）；
-- src/agent/README.md「CLI 索引」表中這 8 個模組的列都有提到 --json；
+- src/agent/README.md「CLI 索引」表中這 9 個模組的列都有提到 --json；
 - README「--json 一覽」表的 schema 名稱與各模組程式常數相同。
 只讀 --help 與 README，不改任何 CLI 行為、不執行回合、不呼叫 LLM。合成數字不可當研究結果。
 """
@@ -28,14 +28,15 @@ README = HERE / "README.md"
 JSON_CLIS = {                      # 模組 → 程式裡的 schema 常數名稱
     "result_audit": "SUMMARY_SCHEMA", "result_stats": "JSON_SCHEMA", "result_breakdown": "JSON_SCHEMA",
     "experiment_design": "JSON_SCHEMA", "experiment_preflight": "JSON_SCHEMA", "rule_baseline": "JSON_SCHEMA",
-    "formal_pipeline": "PLAN_SCHEMA", "smoke_matrix": "JSON_SCHEMA",
+    "formal_pipeline": "PLAN_SCHEMA", "smoke_matrix": "JSON_SCHEMA", "run_experiment": "JSON_SCHEMA",
 }
-NON_JSON_CLIS = ("run_experiment",)
+NON_JSON_CLIS: tuple[str, ...] = ()   # 目前全部 CLI 都有 --json；之後新增沒有 --json 的 CLI 請登記在這裡
+SUBCOMMANDS = {"run_experiment": ("run", "summarize", "stats")}   # --json 掛在子指令上的模組
 
 
-def help_text(module: str, tmp_path: Path) -> str:
+def help_text(module: str, tmp_path: Path, *sub: str) -> str:
     env = {**os.environ, "COLUMNS": "200"}                                    # 固定寬度，避免說明被折行切開
-    r = subprocess.run([sys.executable, str(HERE / f"{module}.py"), "--help"], cwd=tmp_path, env=env,
+    r = subprocess.run([sys.executable, str(HERE / f"{module}.py"), *sub, "--help"], cwd=tmp_path, env=env,
                        capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert r.returncode == 0 and r.stderr == "", r.stderr
     return r.stdout
@@ -54,9 +55,13 @@ def index_row(module: str) -> str:
     return rows[0]                                                            # 第一張表是 CLI 索引表
 
 
-@pytest.mark.parametrize("module", sorted(JSON_CLIS))
-def test_help_mentions_json_as_opt_in_draft(module, tmp_path):
-    text = help_text(module, tmp_path)
+HELP_CASES = [(m, (c,)) for m in sorted(JSON_CLIS) for c in SUBCOMMANDS.get(m, ())] + \
+             [(m, ()) for m in sorted(JSON_CLIS) if m not in SUBCOMMANDS]
+
+
+@pytest.mark.parametrize("module,sub", HELP_CASES)
+def test_help_mentions_json_as_opt_in_draft(module, sub, tmp_path):
+    text = help_text(module, tmp_path, *sub)
     m = re.search(r"^\s+--json\b(.*?)(?=^\s+-|\Z)", text, re.M | re.S)       # --json 選項那一段說明
     assert m, f"{module} --help 沒有列出 --json 選項"
     desc = m.group(1)

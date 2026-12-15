@@ -12,11 +12,12 @@
 | `tasks/d1.json` | D1 任務定義：查詢某區等級，只讀 |
 | `tasks/d4.json` | D4 任務定義：判斷狀況並通知、開工單 |
 | `test_rule_baseline.py` | 以 dt-api 參考伺服器＋checker 驗收對照組 |
-| `test_cli_json_index.py` | `--json` 一致性（草稿）：8 個支援 `--json` 的 CLI 的 `--help` 都列出 `--json` 並標 opt-in 和草稿；README 索引表對應列有提到 `--json`；`--json` 一覽表的 schema 與程式常數相同；沒支援 `--json` 的 CLI 的 `--help` 不出現 `--json` |
+| `test_cli_json_index.py` | `--json` 一致性（草稿）：9 個支援 `--json` 的 CLI 的 `--help` 都列出 `--json` 並標 opt-in 和草稿；README 索引表對應列有提到 `--json`；`--json` 一覽表的 schema 與程式常數相同；沒支援 `--json` 的 CLI 的 `--help` 不出現 `--json` |
 | `test_cli_help.py` | CLI 一致性檢查：9 個 CLI 模組（含 `run_experiment` 的 3 個子指令）的 `--help`／`-h` 結束代碼 0、有 usage、stderr 為空；前後比對暫存目錄與 `src/`、`runs/`，確認沒有產生或改動檔案 |
 | `test_rule_baseline_json.py` | A0 CLI `--json` 驗收：離線 6 種狀況的摘要與 `decide()` 一致；預設 `--format json`／`md` 不變；`--json --format md` 回 4；`--out` 寫同一份摘要、不覆寫、在請求前檢查；壞 status（4 種）與壞任務檔回 3 並附錯誤 JSON、不留檔；用法錯誤（含縮寫）回 4 並附 JSON；真的啟動伺服器跑 D1／D4（沒有 Idempotency-Key）；連不上回 5；不附可否重試欄位；以腳本執行 |
 | `test_rule_baseline_cli.py` | A0 獨立 CLI 驗收：離線結果與 `decide()` 相同、壞 status／任務檔回 3、`--out` 不覆寫且在送出請求前就檢查、真的啟動伺服器跑 D1／D4（稽核紀錄沒有 Idempotency-Key、沒碰 admin、每個寫入只打一次）、連不上回 5、用法錯誤回 4 |
 | `run_experiment.py` | 實驗執行腳本（骨架，非 LLM）：每回合重啟伺服器、新資料庫、FaultPlan 故障、計時、JSONL 可續跑、checker 彙總 |
+| `test_run_experiment_json.py` | 執行腳本 `--json` 驗收（真的啟動伺服器，canteen × D1/D4 × 1 回合）：`run` 的 JSON 與 `run_config.json`、`summary.json` 一致，進度在 stderr；寫出的檔案與不加 `--json` 相同；續跑顯示 skipped；`summarize`／`stats`（`stats` 不寫檔）；預設輸出與回傳值不變；5 種開跑前錯誤、設定不符、缺 summary、快照不存在都回 1 並附錯誤 JSON；argparse 錯誤（含縮寫）回 2；不附可否重試欄位 |
 | `test_run_experiment.py` | 以真的伺服器子行程驗收執行腳本 |
 | `fault_events.py` | 每回合故障事件記錄（**草稿**）：在代理的 httpx client 掛 event hook 旁觀，用伺服器的 `tool_of` 與同一組 FaultPlan 參數重算故障，再與 `audit_log` 交叉比對 |
 | `test_fault_events.py` | 故障紀錄與故障分層驗收：與伺服器實際注入逐筆一致（真伺服器）、未授權／admin／unknown 處理、config_id 不變、舊格式續跑、故障分層口徑 |
@@ -70,7 +71,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | 模組 | 用途 | 主要輸入 | 主要輸出 | 結束代碼 |
 |---|---|---|---|---|
 | `rule_baseline.py` | A0 單次決策 | 離線：`--status`（status 回應 JSON）；連線：`--task`、`--zone`、`--base-url` | stdout 印 JSON 或 md；`--json` 改印精簡摘要；可加 `--out`（不覆寫） | 0 完成、3 壞輸入、4 用法、5 連不上伺服器 |
-| `run_experiment.py` | 執行回合、彙總 | `run`：`--snapshot`、`--out`；`summarize`、`stats`：`--out` | `results.jsonl`（可續跑）、`summary.json`、統計表 | 0 成功；錯誤時印訊息後回 1；argparse 用法錯誤回 2 |
+| `run_experiment.py` | 執行回合、彙總 | `run`：`--snapshot`、`--out`；`summarize`、`stats`：`--out` | `results.jsonl`（可續跑）、`summary.json`、統計表；各子指令加 `--json` 時 stdout 改印 JSON 摘要（檔案照寫） | 0 成功；錯誤時印訊息後回 1；argparse 用法錯誤回 2 |
 | `smoke_matrix.py` | 冒煙矩陣：A0 × D1/D4 × 4 組 FaultPlan | `--out`（預設 `runs/smoke/`）、`--snapshot`、`--zones`、`--reps` | summary 和 md 報告；`--json` 時 stdout 改印 JSON 摘要（檔案照寫） | 0 成功；未攔截的例外回 1；argparse 用法錯誤回 2 |
 | `experiment_preflight.py` | 正式實驗前的檢查，產生 manifest | `--out`、`--seeds`、`--reps`、`--fault-rate` 等 | `manifest.json`（拒絕覆蓋既有結果）；`--json` 時 stdout 另印 JSON 摘要（manifest 照寫） | 0 通過；2 預檢失敗；argparse 用法錯誤也是 2 |
 | `experiment_design.py` | 估算 Wilson 半寬、回合數、時長 | `--p`、`--target-half-width`、`--seeds`、`--reps` 等 | stdout 對照表；`--json` 改印 JSON；不執行回合、不寫檔 | 0 成功、4 用法 |
@@ -79,7 +80,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `result_stats.py` | 依 (代理, 任務) 算成功率、Wilson 區間 | summary.json 或其所在目錄 | stdout md；`--json` 改輸出 JSON；可加 `--out`（不覆寫） | 0 成功、3 檔案／欄位錯誤、4 用法 |
 | `result_breakdown.py` | 分層、失敗原因、配對；可選 Holm 校正 | `--inputs`（summary）或 `--results`（results.jsonl，可加 `--summary`） | stdout 或 `--out` md；`--json` 改輸出 JSON（可和 `--holm`、`--csv` 併用）；可加 `--csv`（都不覆寫） | 0 成功、3 檔案錯誤、4 用法 |
 
-**`--json` 一覽（opt-in，草稿，待組員確認）**：下列 8 個 CLI 支援 `--json`。不加 `--json` 時，預設輸出和結束代碼都不變。JSON 開頭都有 `schema`、`draft`、`warning` 這幾欄，`warning` 是草稿警語，寫明合成數字不可當研究結果。`test_cli_json_index.py` 會檢查以下三件事：每個模組的 `--help` 有列出 `--json` 並標 opt-in 和草稿；上面索引表該列有提到 `--json`；這張表的 schema 名稱與程式裡的常數相同。
+**`--json` 一覽（opt-in，草稿，待組員確認）**：下列 9 個 CLI 支援 `--json`，也就是索引裡的全部 CLI。不加 `--json` 時，預設輸出和結束代碼都不變。JSON 開頭都有 `schema`、`draft`、`warning` 這幾欄，`warning` 是草稿警語，寫明合成數字不可當研究結果。`test_cli_json_index.py` 會檢查以下三件事：每個模組的 `--help` 有列出 `--json` 並標 opt-in 和草稿；上面索引表該列有提到 `--json`；這張表的 schema 名稱與程式裡的常數相同。
 
 | 模組 | `--json` 的 schema | 備註 |
 |---|---|---|
@@ -90,6 +91,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `experiment_preflight.py` | `experiment_preflight.summary/1` | manifest 照常寫入；失敗時 stdout 也有 JSON |
 | `rule_baseline.py` | `rule_baseline.summary/1` | `--out` 是印出並寫同一份；不可和 `--format md` 併用；不附可否重試欄位 |
 | `formal_pipeline.py` | `formal_pipeline.plan/1` | **只能和 `--dry-run` 併用**（單獨用回 4）；印 dry-run 計畫，不產生任何檔案 |
+| `run_experiment.py` | `run_experiment.summary/1` | `run`、`summarize`、`stats` 三個子指令都有；檔案照寫（`stats` 照舊不寫）；進度改印到 stderr；不附可否重試欄位 |
 | `smoke_matrix.py` | `smoke_matrix.summary/1` | 照常跑矩陣並寫檔；進度改印到 stderr，stdout 只有 JSON（同 `smoke_summary.json` 加 schema 與警語） |
 
 結束代碼目前**並不一致**：較新的 CLI 都用「3 檔案錯誤、4 用法錯誤」；`run_experiment`、`smoke_matrix`、`experiment_preflight` 則沿用 argparse 的預設（用法錯誤回 2，其他錯誤回 1 或 2）。這次只記錄現況，沒有改，見待確認第 25 點。
@@ -214,6 +216,28 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
   - **infra_error 回合**的事件為空，`fault_check` 為 `unavailable`。
   event hook 只旁觀，不改代理送出的請求（測試有比對）。`SCHEMA_VERSION` 刻意維持 1：它是 `config_id` 的一部分，調高會讓既有的輸出目錄無法續跑。新欄位只是新增，舊紀錄沒有這些欄位也照樣能續跑和彙總。
 - 代理登錄在 `AGENTS`：`callable(client, task_id, zone, headers) -> dict`，回傳值要有 `claimed_success`。目前只有 A0，A1–A3（LLM）之後再接。
+
+- **機器可讀摘要（opt-in `--json`，草稿，待組員確認）**：
+  - `run`、`summarize`、`stats` 三個子指令都可以加 `--json`。
+  - 不加 `--json` 時，stdout、寫出的檔案和結束代碼都不變。我拿改版前的程式，對 13 組參數逐字比對過 stdout、stderr 和結束代碼，也比對了輸出目錄的檔案清單。這 13 組包括跑、續跑、`summarize`、`stats`、缺 summary、未登錄代理、未定義任務、故障率超界、未知故障、設定不符、`--require-preflight` 找不到 manifest、快照不存在。唯一不同的是每回合秒數，每次跑本來就不一樣。用法錯誤時 usage 行多了 `[--json]`。
+  - `run` 開跑前的檢查改寫成共用函式 `_prepare_run`，文字和順序不變，讓兩條路徑不會分岔。
+  - 加 `--json`：
+    - 檔案照常寫。`run` 寫 `run_config.json`、`results.jsonl`、每回合的資料庫和日誌，以及 `summary.json`；`summarize` 寫 `summary.json`；`stats` 照舊不寫檔。有測試比對檔案清單。
+    - 進度（「共 N 回合」、每回合一行、「預檢 manifest 相符」）改印到 stderr。stdout 只印一份嚴格 JSON（`run_experiment.summary/1`）。
+  ```bash
+  .venv/bin/python src/agent/run_experiment.py run --snapshot snapshots/synthetic_v1 --out runs/a0 --zones canteen --json
+  .venv/bin/python src/agent/run_experiment.py stats --out runs/a0 --json
+  ```
+  - 欄位依序是：
+    - 識別與警語：`schema`、`draft`、`warning`、`synthetic_note`（「合成數字不可當研究結果」）。
+    - 結果：`command`、`ok`、`exit_code`、`error`、`out`。
+    - `run`：只有 `run` 子指令才有。內容有 `config`（與 `run_config.json` 相同）、`agents`、`tasks`、`zones`、`reps`、`planned_trials`、`counts`（done／infra_error／skipped），以及 `preflight_manifest`（有加 `--require-preflight` 時是路徑）。
+    - `summary`：內容有 `file`、`note`、`n_trials`、`groups`、`stats`，取自 `summarize()` 的結果。逐回合明細不放進 JSON，仍在 `summary.json`。`stats` 子指令只重算統計，所以 `groups` 是 null。`run --no-summary` 時整個 `summary` 是 null。
+    - **不附「可否重試」欄位**。原本文字輸出裡「重跑同一指令會只重試這些回合」這句提示，JSON 裡也沒有，只保留 `counts.infra_error` 的數字。
+  - 錯誤時沿用原本結束代碼：
+    - 印訊息後結束（`SystemExit`），以及未攔截的例外，都回 1。stderr 照樣印原本的訊息，例外時印完整追蹤；stdout 另印一份錯誤 JSON。開跑前就擋下的錯誤不會產生任何檔案。
+    - argparse 用法錯誤回 2，stdout 另印錯誤 JSON。`--js` 也算 `--json`。
+  - 不加 `--json` 時，`main()` 照舊回傳 None；腳本改成 `sys.exit(main())`，結束代碼仍是 0。
 
 ## 實驗結果統計 `result_stats.py`（草稿）
 
@@ -718,3 +742,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 36. 流水線 dry-run JSON（`formal_pipeline --dry-run --json`，草稿）：`--json` 目前只能和 `--dry-run` 併用，實際執行時要不要也提供 JSON 摘要；schema 取名 `plan/1`，和其他 CLI 的 `summary/1` 不同；JSON 取代文字輸出，沒有提供兩者同時輸出；為了讓 `--json` 也算執行方式，`test_pipeline_config.py` 的欄位對照測試把 `json` 和 `dry_run` 一起排除。這些待組員確認。合成數字不可當研究結果。
 
 37. 冒煙矩陣 `--json`（`smoke_matrix`，草稿）：錯誤時沿用原本結束代碼 1（例外）和 2（argparse），沒有改成 3／4；`--reps 0` 和原本一樣當成完成（0 回合）；不存在的區域要等執行到一半才失敗，留下部分檔案，沿用原本行為沒有先檢查；JSON 取代文字報告輸出，報告仍寫在 `report.md`。這些待組員確認。合成數字不可當研究結果。
+
+38. 執行腳本 `--json`（`run_experiment`，草稿）：錯誤沿用原本結束代碼 1（`SystemExit`／例外）和 2（argparse），沒有改成 3／4；JSON 不含逐回合明細（在 `summary.json`）；`stats --json` 的 `groups` 是 null，因為沒有重新判分；開跑前檢查搬到 `_prepare_run`，文字與順序沒變；JSON 取代文字輸出。這些待組員確認。不附可否重試欄位。合成數字不可當研究結果。

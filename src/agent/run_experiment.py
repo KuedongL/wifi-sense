@@ -21,6 +21,8 @@
       --agents A0 --tasks D1,D4 --reps 3 --fault-rate 0.3 --seed 0
   .venv/bin/python src/agent/run_experiment.py summarize --out runs/a0_r30
   .venv/bin/python src/agent/run_experiment.py stats --out runs/a0_r30   # 只重算統計（草稿口徑）
+  # opt-in（草稿）：任一子指令加 --json，stdout 只印一份 JSON 摘要、進度改印 stderr；檔案與結束代碼不變
+  .venv/bin/python src/agent/run_experiment.py summarize --out runs/a0_r30 --json
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ import socket
 import statistics
 import subprocess
 import sys
+import traceback
 import time
 from pathlib import Path
 from typing import Callable, Iterator
@@ -378,10 +381,120 @@ def print_table(summary: dict) -> None:
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
-def main(argv: list[str] | None = None) -> None:
+JSON_SCHEMA = "run_experiment.summary/1"
+SYNTHETIC_NOTE = "合成數字不可當研究結果"
+EXIT_ERROR, EXIT_ARGPARSE = 1, 2      # 沿用原本：SystemExit(訊息)／未攔截例外 1、argparse 用法錯誤 2
+_json_errors = False                  # 只在帶 --json 時，argparse 錯誤另給 stdout 錯誤 JSON
+
+
+class _Parser(argparse.ArgumentParser):
+    """與 argparse 預設相同（stderr 印 usage 與錯誤、結束代碼 2）；只在帶 --json 時 stdout 另給錯誤 JSON。
+    子指令的解析器也用這個類別（add_subparsers 預設沿用父解析器的類別）。"""
+
+    def error(self, message):
+        if _json_errors:
+            print(_error_json(None, f"用法錯誤：{message}", EXIT_ARGPARSE), end="")
+        super().error(message)
+
+
+def _wants_json(argv: list[str]) -> bool:
+    """argparse 允許縮寫（--js 等於 --json）；各子指令只有 --json 以 --j 開頭。"""
+    return any(x.startswith("--j") and "--json".startswith(x.split("=", 1)[0]) for x in argv)
+
+
+def _doc(cmd: str | None, *, ok: bool, exit_code: int, error: str | None, out: Path | None = None,
+         run_info: dict | None = None, summary: dict | None = None) -> dict:
+    return {"schema": JSON_SCHEMA, "draft": True, "warning": result_stats.DRAFT_NOTE,
+            "synthetic_note": SYNTHETIC_NOTE, "command": cmd, "ok": ok, "exit_code": exit_code, "error": error,
+            "out": None if out is None else str(out), "run": run_info, "summary": summary}
+
+
+def _error_json(cmd: str | None, message: str, exit_code: int, out: Path | None = None) -> str:
+    return json.dumps(_doc(cmd, ok=False, exit_code=exit_code, error=message, out=out),
+                      ensure_ascii=False, indent=1) + "\n"
+
+
+def _summary_part(summary: dict, path: Path, *, groups: bool = True) -> dict:
+    """摘錄 summarize() 的結果（不含逐回合明細，明細在 summary.json）；stats 子指令沒有重新判分，groups 為 null。"""
+    return {"file": str(path), "note": summary.get("note"), "n_trials": len(summary.get("trials") or []),
+            "groups": summary.get("groups") if groups else None, "stats": summary["stats"]}
+
+
+def _prepare_run(a: argparse.Namespace, report: Callable[[str], None]):
+    """run 子指令開跑前的檢查（原本寫在 main 裡，原封不動搬出來，文字與順序不變）。"""
+    cfg = load_config(a.snapshot, a.t0, a.seed, a.fault_rate, tuple(a.faults.split(",")))
+    agents, tasks = a.agents.split(","), a.tasks.split(",")
+    bad = [x for x in agents if x not in AGENTS]
+    if bad:
+        raise SystemExit(f"未登錄的代理：{bad}；目前只有 {list(AGENTS)}")
+    bad = [t for t in tasks if not (TASKS_DIR / f"{t.lower()}.json").exists()]
+    if bad:
+        raise SystemExit(f"找不到任務定義：{bad}")
+    zones = a.zones.split(",") if a.zones else default_zones(a.snapshot)
+    manifest = None
+    if a.require_preflight:   # opt-in；未加旗標時完全不碰預檢（是否強制預檢待組員確認）
+        import experiment_preflight as pf
+        try:
+            manifest = pf.verify_run(a.out, snapshot=a.snapshot, agents=agents, tasks=tasks, zones=zones,
+                                     reps=a.reps, seed=a.seed, fault_rate=a.fault_rate,
+                                     faults=tuple(a.faults.split(",")))
+        except pf.PreflightError as e:
+            raise SystemExit("--require-preflight：與預檢 manifest 不符，拒絕執行：\n"
+                             + "\n".join(f"  - {m}" for m in e.errors))
+        report(f"預檢 manifest 相符：{manifest}")
+    return cfg, agents, tasks, zones, manifest
+
+
+def _err(msg: str) -> None:
+    print(msg, file=sys.stderr)
+
+
+def _main_json(a: argparse.Namespace) -> int:
+    """--json：檔案副作用與不加時相同；進度改印 stderr；stdout 只印一份 JSON。錯誤沿用原本結束代碼 1。
+    不附「可否重試」之類欄位。"""
+    try:
+        run_info = summary = None
+        if a.cmd == "run":
+            cfg, agents, tasks, zones, manifest = _prepare_run(a, _err)
+            trials = plan_trials(agents, tasks, zones, a.reps)
+            counts = run(cfg, trials, a.out, log=_err)
+            run_info = {"config": {**dataclasses.asdict(cfg), "config_id": cfg.config_id()},
+                        "agents": agents, "tasks": tasks, "zones": zones, "reps": a.reps,
+                        "planned_trials": len(trials), "counts": counts,
+                        "preflight_manifest": None if manifest is None else str(manifest)}
+            if not a.no_summary:
+                summary = _summary_part(summarize(a.out), a.out / "summary.json")
+        elif a.cmd == "summarize":
+            summary = _summary_part(summarize(a.out), a.out / "summary.json")
+        else:
+            path = a.out / "summary.json"
+            if not path.exists():
+                raise SystemExit(f"找不到 {path}；請先執行 summarize")
+            trials = json.loads(path.read_text(encoding="utf-8")).get("trials", [])
+            summary = {"file": str(path), "note": None, "n_trials": len(trials), "groups": None,
+                       "stats": result_stats.build_stats(trials)}
+    except SystemExit as e:                  # 原本：訊息印 stderr、結束代碼 1
+        msg = e.code if isinstance(e.code, str) else f"結束代碼 {e.code}"
+        _err(msg)
+        print(_error_json(a.cmd, msg, EXIT_ERROR, a.out), end="")
+        return EXIT_ERROR
+    except Exception as e:                   # 原本：未攔截例外（追蹤訊息、結束代碼 1）
+        traceback.print_exc()
+        print(_error_json(a.cmd, f"{type(e).__name__}: {e}", EXIT_ERROR, a.out), end="")
+        return EXIT_ERROR
+    print(json.dumps(_doc(a.cmd, ok=True, exit_code=0, error=None, out=a.out, run_info=run_info, summary=summary),
+                     ensure_ascii=False, indent=1, allow_nan=False) + "\n", end="")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int | None:
+    global _json_errors
     sys.path.insert(0, str(HERE))
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
+    argv = sys.argv[1:] if argv is None else list(argv)
+    _json_errors = _wants_json(argv)
+    ap = _Parser(description=__doc__.split("\n")[1])
     sub = ap.add_subparsers(dest="cmd", required=True)
+    json_help = ("opt-in（草稿）：stdout 只印一份機器可讀 JSON 摘要（進度改印 stderr）；寫出的檔案與結束代碼不變")
     r = sub.add_parser("run", help="執行回合（可續跑）")
     r.add_argument("--snapshot", required=True, type=Path)
     r.add_argument("--out", required=True, type=Path)
@@ -397,32 +510,19 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--require-preflight", action="store_true",
                    help="（草稿，opt-in）要求 --out 或其上一層有 experiment_preflight 的 manifest，"
                         "且 config_fingerprint 與本次設定相符，否則拒絕執行；預設不檢查")
+    r.add_argument("--json", action="store_true", help=json_help)
     s = sub.add_parser("summarize", help="用 checker 判定所有已完成回合並彙總")
     s.add_argument("--out", required=True, type=Path)
+    s.add_argument("--json", action="store_true", help=json_help)
     st = sub.add_parser("stats", help="只讀既有 summary.json 重算統計（不重新判分、不寫檔）")
     st.add_argument("--out", required=True, type=Path)
+    st.add_argument("--json", action="store_true", help=json_help)
     a = ap.parse_args(argv)
+    if a.json:
+        return _main_json(a)
 
     if a.cmd == "run":
-        cfg = load_config(a.snapshot, a.t0, a.seed, a.fault_rate, tuple(a.faults.split(",")))
-        agents, tasks = a.agents.split(","), a.tasks.split(",")
-        bad = [x for x in agents if x not in AGENTS]
-        if bad:
-            raise SystemExit(f"未登錄的代理：{bad}；目前只有 {list(AGENTS)}")
-        bad = [t for t in tasks if not (TASKS_DIR / f"{t.lower()}.json").exists()]
-        if bad:
-            raise SystemExit(f"找不到任務定義：{bad}")
-        zones = a.zones.split(",") if a.zones else default_zones(a.snapshot)
-        if a.require_preflight:   # opt-in；未加旗標時完全不碰預檢（是否強制預檢待組員確認）
-            import experiment_preflight as pf
-            try:
-                path = pf.verify_run(a.out, snapshot=a.snapshot, agents=agents, tasks=tasks, zones=zones,
-                                     reps=a.reps, seed=a.seed, fault_rate=a.fault_rate,
-                                     faults=tuple(a.faults.split(",")))
-            except pf.PreflightError as e:
-                raise SystemExit("--require-preflight：與預檢 manifest 不符，拒絕執行：\n"
-                                 + "\n".join(f"  - {m}" for m in e.errors))
-            print(f"預檢 manifest 相符：{path}")
+        cfg, agents, tasks, zones, _ = _prepare_run(a, print)
         counts = run(cfg, plan_trials(agents, tasks, zones, a.reps), a.out)
         print(f"完成：{counts}")
         if counts["infra_error"]:
@@ -444,4 +544,4 @@ def main(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())                           # 不加 --json 時 main() 回 None，結束代碼仍是 0
