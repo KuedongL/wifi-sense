@@ -51,6 +51,7 @@
 | `test_pipeline_csv.py` | 流水線 CSV 驗收：預設不產、`--breakdown-csv` 產出且內容同 `result_breakdown.to_csv`、每列含合成數字警語、dry-run 顯示、CSV 失敗停步回 41、續跑不覆寫 |
 | `test_design_check.py` | 設計檢查驗收：達標、未達標只警告不阻擋（結束代碼仍 0）、未啟用時輸出與指紋不變、dry-run 顯示、參數不合理在預檢擋下、報告附假設與警語 |
 | `test_pipeline_run_json.py` | 流水線實際執行 `--json` 驗收（真的啟動伺服器，canteen × D1/D4 × 1 回合）：JSON 的步驟、manifest、稽核、報告和寫出的檔案一致；檔案與不加 `--json` 相同；預設輸出不變；`--config`（sha256、欄位來源）；CSV 步驟；失敗路徑預檢 10（兩種）、執行 20、稽核不完整 30、報告 40、未攔截例外 1、argparse 4；不附可否重試欄位；`--dry-run --json` 不變 |
+| `test_pipeline_resume_json.py` | 流水線 `--resume --json` 整合驗收（草稿，待組員確認；真的啟動伺服器，rule_baseline × D1/D4 × canteen × seed 0 × 2 回合，合成資料、故障率 0）：先 `--json` 實際執行，再以相同設定 `--resume --json` 重跑——嚴格 JSON、草稿／警語、續跑提示收進 `warnings`；回合數不重複增加（results.jsonl 行數、稽核計數不變，「本次執行 0」）；第一次的檔案一個都不被改寫，manifest／audit／report 另寫 `.1` 新檔，JSON 裡的路徑與實際檔案一致，`result_audit --json` 讀到的最新 manifest 相同；設定不符的 `--resume` 照現況以預檢結束代碼 10 拒絕、附錯誤 JSON、不寫檔（不加 `--json` 同樣 10，stdout 不含 JSON）；不加 `--json` 的續跑檔案與結束代碼相同；不附可否重試欄位。只加驗收，不改預設行為；合成數字不可當研究結果 |
 | `test_pipeline_dryrun_json.py` | 流水線 `--dry-run --json` 驗收（單獨 `--json` 自 2026-12-15 起改走實際執行，本檔只確認呼叫 `dry_run=False`）：JSON 欄位、計畫與步驟和 `pf.plan`、`design_check` 一致；有／無 `--config`（含 sha256 與欄位來源）；不產生任何檔案；單獨 `--json` 回 4 並附錯誤 JSON；預設 dry-run 輸出不變；壞輸入（預檢失敗回 10、壞設定檔與 seed 回 4）；嚴格 JSON；以腳本執行 |
 | `test_formal_pipeline.py` | 流水線驗收：dry-run 不產檔、小矩陣端到端（真的啟動伺服器）與續跑不覆寫、稽核不完整停下、指紋不符拒絕、各步結束代碼 |
 | `experiment_design.py` | 實驗設計估算（**草稿**）：由目標 Wilson 95% 半寬與預期成功率反推每組回合數；由 seeds×reps×區域×任務×代理算總回合與推估時長；印 reps 對照表。不執行回合 |
