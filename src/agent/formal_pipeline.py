@@ -20,7 +20,7 @@
       --seeds 0,1 --reps 3 --fault-rate 0.3 [--dry-run] [--resume]
   # opt-in 設定檔（草稿）：欄位只對應既有參數；CLI 明確給的參數優先；設定檔有錯回 4、不產生任何檔案
   .venv/bin/python src/agent/formal_pipeline.py --config src/agent/configs/formal_example.json [--reps 5] --dry-run
-  # opt-in（草稿）：dry-run 計畫改以機器可讀 JSON 印到 stdout；--json 只能和 --dry-run 併用
+  # opt-in（草稿）：--json 時 stdout 只印一份機器可讀 JSON（dry-run 印計畫；實際執行印結果摘要，檔案照寫、進度改到 stderr）
   .venv/bin/python src/agent/formal_pipeline.py --config src/agent/configs/formal_example.json --dry-run --json
 """
 
@@ -424,7 +424,7 @@ def read_config_file(path: Path) -> tuple[dict, dict]:
     unknown = sorted(k for k in raw if k not in CONFIG_FIELDS and k != COMMENT_KEY)
     if unknown:
         hint = "；--dry-run 請在命令列給" if "dry_run" in unknown else ""
-        hint += "；--json 請在命令列給（只能和 --dry-run 併用）" if "json" in unknown else ""
+        hint += "；--json 請在命令列給" if "json" in unknown else ""
         errors.append(f"未知欄位：{', '.join(unknown)}（只接受 {', '.join(CONFIG_FIELDS)}、{COMMENT_KEY}{hint}）")
     c = raw.get(COMMENT_KEY)
     if COMMENT_KEY in raw and not (isinstance(c, str) or (isinstance(c, list) and all(isinstance(x, str) for x in c))):
@@ -541,8 +541,8 @@ def plan_json(*, result: PipelineResult, cfg: pf.PreflightConfig | None, a: argp
     return json.dumps(doc, ensure_ascii=False, indent=1, allow_nan=False) + "\n"
 
 
-def usage_error_json(message: str, exit_code: int = EXIT_USAGE) -> str:
-    return json.dumps({"schema": PLAN_SCHEMA, "draft": True, "warning": WARNING, "synthetic_note": SYNTHETIC_NOTE,
+def usage_error_json(message: str, exit_code: int = EXIT_USAGE, schema: str = PLAN_SCHEMA) -> str:
+    return json.dumps({"schema": schema, "draft": True, "warning": WARNING, "synthetic_note": SYNTHETIC_NOTE,
                        "ok": False, "exit_code": exit_code, "error": message}, ensure_ascii=False, indent=1) + "\n"
 
 
@@ -593,8 +593,8 @@ def _build_parser(for_config: bool = False) -> _Parser:
     ap.add_argument("--holm", action="store_true",
                     help="opt-in：報告配對比較附 Holm-Bonferroni 校正 p（沿用 result_breakdown；草稿）。不能和 --no-breakdown 併用")
     ap.add_argument("--json", action="store_true",
-                    help="opt-in（草稿）：只能和 --dry-run 併用；stdout 改印機器可讀 JSON 計畫摘要（步驟、參數、config_source），"
-                         "不產生任何檔案；單獨使用是用法錯誤")
+                    help="opt-in（草稿）：stdout 只印一份機器可讀 JSON。搭配 --dry-run 印計畫摘要（不產生任何檔案）；"
+                         "實際執行時檔案照寫、進度改印 stderr，印各步驟結束代碼、輸出路徑、稽核結果；結束代碼不變")
     if for_config:   # 個別參數自己寫的 default 不受 argument_default 影響，要逐一改掉
         for act in ap._actions:
             if act.dest != "help":
@@ -625,8 +625,6 @@ def main(argv: list[str] | None = None) -> int:
                 print(usage_error_json(f"設定檔錯誤：{e}"), end="")
             return EXIT_USAGE
         a, sources = merge_config(ap, cli, from_file)
-    if a.json and not a.dry_run:
-        ap.error("--json 只能和 --dry-run 一起用（目前只提供 dry-run 計畫的 JSON）")
     if a.holm and a.no_breakdown:
         ap.error("--holm 要附在報告的配對章節，不能和 --no-breakdown 一起用")
     try:
@@ -637,7 +635,9 @@ def main(argv: list[str] | None = None) -> int:
                              agents=pf._csv(a.agents), tasks=pf._csv(a.tasks), faults=pf._csv(a.faults),
                              zones=pf._csv(a.zones) if a.zones else None, snapshot=a.snapshot, resume=a.resume)
     if a.json:
-        return _dry_run_json(cfg, a, sources, config_source)
+        if a.dry_run:
+            return _dry_run_json(cfg, a, sources, config_source)
+        return _run_json(cfg, a, sources, config_source)
     if sources is not None and a.dry_run:
         print(describe_effective_config(a, sources, known.config, config_source["sha256"]))
     result = pipeline(cfg, dry_run=a.dry_run, breakdown=not a.no_breakdown,
@@ -673,6 +673,90 @@ def _dry_run_json(cfg: pf.PreflightConfig, a: argparse.Namespace, sources: dict 
             print(f"  - {r}", file=sys.stderr)
     print(plan_json(result=result, cfg=resolved, a=a, warnings=warnings, config_source=config_source,
                     sources=sources, design=design), end="")
+    return result.code
+
+
+RUN_SCHEMA = "formal_pipeline.run/1"
+
+
+def _read_json_file(path: str | None) -> dict | None:
+    if not path:
+        return None
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def step_codes(result: PipelineResult, breakdown_csv: bool) -> list[dict]:
+    """各步驟的結束代碼：成功的步驟 0、失敗的步驟用流水線的結束代碼、之後沒跑的步驟 null。"""
+    names = list(STEPS) + (["CSV 匯出"] if breakdown_csv else [])
+    failed = None if result.ok else names.index(result.step) if result.step in names else 0
+    out = []
+    for i, name in enumerate(names):
+        if failed is None or i < failed:
+            out.append({"name": name, "status": "ok", "exit_code": EXIT_OK})
+        elif i == failed:
+            out.append({"name": name, "status": "failed", "exit_code": result.code})
+        else:
+            out.append({"name": name, "status": "not_run", "exit_code": None})
+    return out
+
+
+def run_json(*, result: PipelineResult, cfg: pf.PreflightConfig, a: argparse.Namespace, warnings: list[str],
+             config_source: dict | None, sources: dict | None) -> str:
+    """實際執行 --json 的 stdout。內容取自 pipeline 的回傳值與它已寫出的 manifest／audit.json，不另算。
+    不附「可否重試」欄位；errors 原文照錄流水線既有的失敗原因。"""
+    outputs = dict(result.outputs)
+    manifest = _read_json_file(outputs.get("manifest"))
+    audit = _read_json_file(outputs.get("audit_json"))
+    doc = {"schema": RUN_SCHEMA, "draft": True, "warning": WARNING, "synthetic_note": SYNTHETIC_NOTE,
+           "dry_run": False, "ok": result.ok, "exit_code": result.code,
+           "failed_step": None if result.ok else result.step, "errors": list(result.reasons),
+           "warnings": list(warnings), "out_dir": str(cfg.out_dir),
+           "config_source": config_source,
+           "effective_config": {k: (None if getattr(a, k) is None else str(getattr(a, k))
+                                    if isinstance(getattr(a, k), Path) else getattr(a, k)) for k in CONFIG_FIELDS},
+           "config_sources": None if sources is None else {k: sources[k] for k in CONFIG_FIELDS},
+           "steps": step_codes(result, a.breakdown_csv),
+           "manifest": None if manifest is None else
+           {"path": outputs.get("manifest"), "config_fingerprint": manifest.get("config_fingerprint"),
+            "total_trials": (manifest.get("plan") or {}).get("total_trials")},
+           "audit": None if audit is None else
+           {"path": outputs.get("audit_json"), "summary": outputs.get("audit_summary"),
+            "complete": audit.get("complete"), "counts": audit.get("counts")},
+           "report": outputs.get("report"), "outputs": outputs}
+    return json.dumps(doc, ensure_ascii=False, indent=1, allow_nan=False) + "\n"
+
+
+def _run_json(cfg: pf.PreflightConfig, a: argparse.Namespace, sources: dict | None,
+              config_source: dict | None) -> int:
+    """實際執行 --json：跑同一個 pipeline()，檔案照寫；進度改印 stderr；stdout 只印一份 JSON；結束代碼不變。"""
+    warnings: list[str] = []
+
+    def log(msg: str) -> None:
+        print(msg, file=sys.stderr)
+        if msg.strip().startswith("注意："):
+            warnings.append(msg.strip()[len("注意："):])
+
+    try:
+        result = pipeline(cfg, dry_run=False, log=log, breakdown=not a.no_breakdown,
+                          target_half_width=a.target_half_width, assumed_rate=a.assumed_rate,
+                          breakdown_csv=a.breakdown_csv, holm=a.holm,
+                          **({} if config_source is None else {"config_source": config_source}))
+    except Exception as e:                    # 原本會是未攔截例外（結束代碼 1）；--json 時照樣回 1，另給錯誤 JSON
+        import traceback
+        traceback.print_exc()
+        print(usage_error_json(f"{type(e).__name__}: {e}", exit_code=1, schema=RUN_SCHEMA), end="")
+        return 1
+    if result.ok:
+        print(f"完成。⚠️ {WARNING}", file=sys.stderr)
+    else:
+        print(f"流水線停在「{result.step}」步驟（結束代碼 {result.code}）：", file=sys.stderr)
+        for r in result.reasons:
+            print(f"  - {r}", file=sys.stderr)
+    print(run_json(result=result, cfg=cfg, a=a, warnings=warnings,
+                   config_source=config_source, sources=sources), end="")
     return result.code
 
 

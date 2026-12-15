@@ -49,7 +49,8 @@
 | `test_pipeline_holm.py` | 流水線 Holm 驗收：預設報告不變、dry-run 顯示、單一代理標不適用、兩代理時與 `result_breakdown --holm` 輸出相同、與 `--no-breakdown` 衝突、失敗停在報告（40） |
 | `test_pipeline_csv.py` | 流水線 CSV 驗收：預設不產、`--breakdown-csv` 產出且內容同 `result_breakdown.to_csv`、每列含合成數字警語、dry-run 顯示、CSV 失敗停步回 41、續跑不覆寫 |
 | `test_design_check.py` | 設計檢查驗收：達標、未達標只警告不阻擋（結束代碼仍 0）、未啟用時輸出與指紋不變、dry-run 顯示、參數不合理在預檢擋下、報告附假設與警語 |
-| `test_pipeline_dryrun_json.py` | 流水線 `--dry-run --json` 驗收：JSON 欄位、計畫與步驟和 `pf.plan`、`design_check` 一致；有／無 `--config`（含 sha256 與欄位來源）；不產生任何檔案；單獨 `--json` 回 4 並附錯誤 JSON；預設 dry-run 輸出不變；壞輸入（預檢失敗回 10、壞設定檔與 seed 回 4）；嚴格 JSON；以腳本執行 |
+| `test_pipeline_run_json.py` | 流水線實際執行 `--json` 驗收（真的啟動伺服器，canteen × D1/D4 × 1 回合）：JSON 的步驟、manifest、稽核、報告和寫出的檔案一致；檔案與不加 `--json` 相同；預設輸出不變；`--config`（sha256、欄位來源）；CSV 步驟；失敗路徑預檢 10（兩種）、執行 20、稽核不完整 30、報告 40、未攔截例外 1、argparse 4；不附可否重試欄位；`--dry-run --json` 不變 |
+| `test_pipeline_dryrun_json.py` | 流水線 `--dry-run --json` 驗收（單獨 `--json` 自 2026-12-15 起改走實際執行，本檔只確認呼叫 `dry_run=False`）：JSON 欄位、計畫與步驟和 `pf.plan`、`design_check` 一致；有／無 `--config`（含 sha256 與欄位來源）；不產生任何檔案；單獨 `--json` 回 4 並附錯誤 JSON；預設 dry-run 輸出不變；壞輸入（預檢失敗回 10、壞設定檔與 seed 回 4）；嚴格 JSON；以腳本執行 |
 | `test_formal_pipeline.py` | 流水線驗收：dry-run 不產檔、小矩陣端到端（真的啟動伺服器）與續跑不覆寫、稽核不完整停下、指紋不符拒絕、各步結束代碼 |
 | `experiment_design.py` | 實驗設計估算（**草稿**）：由目標 Wilson 95% 半寬與預期成功率反推每組回合數；由 seeds×reps×區域×任務×代理算總回合與推估時長；印 reps 對照表。不執行回合 |
 | `test_experiment_design_json.py` | 估算 `--json` 驗收：文字輸出的開頭與段落不變；JSON 的輸入、目標反推、對照表、假設和函式算出的值一致；沒給目標或秒數時的空值；文字和 JSON 數字相同；壞輸入（8 種）回 4 並附錯誤 JSON；argparse 錯誤回 4；嚴格 JSON；以腳本執行不寫檔 |
@@ -75,7 +76,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `smoke_matrix.py` | 冒煙矩陣：A0 × D1/D4 × 4 組 FaultPlan | `--out`（預設 `runs/smoke/`）、`--snapshot`、`--zones`、`--reps` | summary 和 md 報告；`--json` 時 stdout 改印 JSON 摘要（檔案照寫） | 0 成功；未攔截的例外回 1；argparse 用法錯誤回 2 |
 | `experiment_preflight.py` | 正式實驗前的檢查，產生 manifest | `--out`、`--seeds`、`--reps`、`--fault-rate` 等 | `manifest.json`（拒絕覆蓋既有結果）；`--json` 時 stdout 另印 JSON 摘要（manifest 照寫） | 0 通過；2 預檢失敗；argparse 用法錯誤也是 2 |
 | `experiment_design.py` | 估算 Wilson 半寬、回合數、時長 | `--p`、`--target-half-width`、`--seeds`、`--reps` 等 | stdout 對照表；`--json` 改印 JSON；不執行回合、不寫檔 | 0 成功、4 用法 |
-| `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，或用 `--config` 設定檔（CLI 優先）；可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`）；`--json`（只能和 `--dry-run` 併用）只在 stdout 印 JSON 計畫、不產檔 | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
+| `formal_pipeline.py` | 一個指令跑完 預檢→執行→稽核→報告 | 同預檢參數，或用 `--config` 設定檔（CLI 優先）；可加 `--dry-run`、`--breakdown-csv`、`--holm`、`--target-half-width` | 輸出目錄內的 manifest、results、稽核、`report.md`（可加 `breakdown.csv`）；`--json` 時 stdout 只印一份 JSON：搭配 `--dry-run` 印計畫（不產檔），實際執行印結果摘要（檔案照寫） | 0 完成、4 用法、10 預檢、20 執行、30 稽核不完整、31 稽核檔案、40 報告、41 CSV |
 | `result_audit.py` | 結果完整性稽核（只讀） | `--out`（目錄模式），或 `--manifest` 加 `--results`（檔案模式） | stdout 文字摘要；`--json` 不給路徑時改印摘要 JSON；可加 `--report`、`--json <路徑>`（不覆寫） | 0 完整、2 不完整、3 檔案錯誤、4 用法 |
 | `result_stats.py` | 依 (代理, 任務) 算成功率、Wilson 區間 | summary.json 或其所在目錄 | stdout md；`--json` 改輸出 JSON；可加 `--out`（不覆寫） | 0 成功、3 檔案／欄位錯誤、4 用法 |
 | `result_breakdown.py` | 分層、失敗原因、配對；可選 Holm 校正 | `--inputs`（summary）或 `--results`（results.jsonl，可加 `--summary`） | stdout 或 `--out` md；`--json` 改輸出 JSON（可和 `--holm`、`--csv` 併用）；可加 `--csv`（都不覆寫） | 0 成功、3 檔案錯誤、4 用法 |
@@ -90,7 +91,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 | `experiment_design.py` | `experiment_design.summary/1` | 只印 stdout，不寫檔 |
 | `experiment_preflight.py` | `experiment_preflight.summary/1` | manifest 照常寫入；失敗時 stdout 也有 JSON |
 | `rule_baseline.py` | `rule_baseline.summary/1` | `--out` 是印出並寫同一份；不可和 `--format md` 併用；不附可否重試欄位 |
-| `formal_pipeline.py` | `formal_pipeline.plan/1` | **只能和 `--dry-run` 併用**（單獨用回 4）；印 dry-run 計畫，不產生任何檔案 |
+| `formal_pipeline.py` | `formal_pipeline.plan/1` | 搭配 `--dry-run` 印計畫、不產檔；實際執行改用 `formal_pipeline.run/1`，檔案照寫、進度改印 stderr，印各步驟結束代碼、manifest／稽核／報告；不附可否重試欄位 |
 | `run_experiment.py` | `run_experiment.summary/1` | `run`、`summarize`、`stats` 三個子指令都有；檔案照寫（`stats` 照舊不寫）；進度改印到 stderr；不附可否重試欄位 |
 | `smoke_matrix.py` | `smoke_matrix.summary/1` | 照常跑矩陣並寫檔；進度改印到 stderr，stdout 只有 JSON（同 `smoke_summary.json` 加 schema 與警語） |
 
@@ -487,7 +488,7 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - 這一行只說明報告的出處；報告裡的數字仍是合成資料，不可當研究結果。
 - **dry-run 計畫 JSON（opt-in `--dry-run --json`，草稿，待組員確認）**：
   - 不加 `--json` 時，輸出、stderr 和結束代碼都和原本相同。我拿改版前的程式，對 9 組參數逐字比對過，包括一般 dry-run、加 `--holm`／`--breakdown-csv`／`--target-half-width`、`--config`（含 CLI 覆寫與壞設定檔）、快照不存在、故障率超界、LLM 代理、seed 不是整數。唯一的差異是用法錯誤時 usage 行多了 `[--json]`。
-  - `--json` **只能和 `--dry-run` 併用**。單獨用 `--json` 是用法錯誤，回 4，和既有用法錯誤相同。目前只提供計畫的 JSON，實際執行時的輸出不變。
+  - 本節只講 `--dry-run --json`。原本單獨用 `--json` 是用法錯誤（回 4）；2026-12-15 起改走實際執行，見下一點「實際執行 JSON」。
   ```bash
   .venv/bin/python src/agent/formal_pipeline.py --config src/agent/configs/formal_example.json --dry-run --json
   ```
@@ -503,6 +504,35 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
     - 預檢失敗照舊回 10，stderr 照舊列出原因；stdout 的 JSON 為 `ok: false`，並附上 `errors`。
     - 用法錯誤和壞設定檔照舊回 4；stdout 另外印一份只含 `exit_code` 和 `error` 的 JSON。
     - argparse 允許縮寫，`--js` 也算 `--json`。
+- **實際執行 JSON（opt-in `--json`，不加 `--dry-run`，草稿，待組員確認）**：
+  - 不加 `--json` 時，stdout、stderr、寫出的檔案和結束代碼都不變。我拿改版前的程式比對過 5 種情況：
+    - 小矩陣成功。
+    - 同一目錄沒加 `--resume` 再跑（10）。
+    - 加 `--resume --breakdown-csv` 續跑。
+    - 故障率超界（10）。
+    - 快照不存在（10）。
+  - 比對前遮掉秒數和時間戳記。輸出目錄的檔案清單和 `report.md` 也相同。
+  - 加 `--json`：
+    - 照常跑完預檢→執行→稽核→報告（以及 opt-in 的 CSV），**檔案照寫**，和不加時相同，有測試比對檔案清單。
+    - 原本印在 stdout 的進度和「完成」那行改印到 stderr；stdout 只印一份嚴格 JSON（`formal_pipeline.run/1`）。
+  ```bash
+  .venv/bin/python src/agent/formal_pipeline.py --config src/agent/configs/formal_example.json --json
+  ```
+  - 欄位依序是：
+    - 識別與警語：`schema`、`draft`、`warning`、`synthetic_note`、`dry_run`（false）。
+    - 結果：`ok`、`exit_code`、`failed_step`、`errors`、`warnings`、`out_dir`。
+    - 設定：`config_source`、`effective_config`、`config_sources`，與 dry-run 相同。
+    - `steps`：每一步的 `status`（ok／failed／not_run）和 `exit_code`。成功的步驟是 0，失敗的步驟是流水線的結束代碼，之後沒跑的步驟是 null。
+    - `manifest`：路徑、`config_fingerprint`、`total_trials`。
+    - `audit`：路徑、`complete`、`counts`。
+    - `report`：報告的路徑。
+    - `outputs`：這次產生的全部檔案。
+    - 內容都取自 `pipeline()` 的回傳值，以及它已經寫出的 manifest 和 `audit.json`，不另外計算。
+  - 失敗時結束代碼都不變：預檢 10、執行 20、稽核不完整 30、稽核檔案 31、報告 40、CSV 41。
+    - stderr 照舊列出原因；stdout 的 JSON 為 `ok: false`，附上 `errors`，已經寫出的 manifest、稽核也照列。
+    - 未攔截的例外照舊回 1，stderr 印完整追蹤，stdout 另印錯誤 JSON（`run/1`）。
+    - 用法錯誤仍回 4，錯誤 JSON 沿用 `plan/1`，因為解析參數時還不知道是哪一種模式。
+  - **不附「可否重試」欄位**。`errors` 照錄流水線原本的失敗原因；其中稽核不完整的原因原本就有一句「infra_error 可加 --resume 重跑同一指令只補缺的回合」，這次沒有改。
 - **Holm 校正（opt-in，草稿）**：加 `--holm` 才在 `report.md` 的配對比較章節附上 Holm-Bonferroni 校正 p。預設不附，報告和原本相同。
   - 直接用 `result_breakdown` 原本的實作（`breakdown(..., holm_correction=True)`），比較族和缺失處理都相同，見下方 `result_breakdown` 章節。
   - 目前流水線只有 rule_baseline 一個代理，配對比較不適用。開 `--holm` 時，報告會在「配對比較：不適用」寫明 Holm 校正也不適用（m＝0），不會產生假的 p 值。
@@ -744,3 +774,5 @@ A0 刻意不重試、不自行帶 `Idempotency-Key`、不呼叫 admin、不用�
 37. 冒煙矩陣 `--json`（`smoke_matrix`，草稿）：錯誤時沿用原本結束代碼 1（例外）和 2（argparse），沒有改成 3／4；`--reps 0` 和原本一樣當成完成（0 回合）；不存在的區域要等執行到一半才失敗，留下部分檔案，沿用原本行為沒有先檢查；JSON 取代文字報告輸出，報告仍寫在 `report.md`。這些待組員確認。合成數字不可當研究結果。
 
 38. 執行腳本 `--json`（`run_experiment`，草稿）：錯誤沿用原本結束代碼 1（`SystemExit`／例外）和 2（argparse），沒有改成 3／4；JSON 不含逐回合明細（在 `summary.json`）；`stats --json` 的 `groups` 是 null，因為沒有重新判分；開跑前檢查搬到 `_prepare_run`，文字與順序沒變；JSON 取代文字輸出。這些待組員確認。不附可否重試欄位。合成數字不可當研究結果。
+
+39. 流水線實際執行 `--json`（`formal_pipeline`，草稿）：原本單獨用 `--json` 是用法錯誤（回 4），現在改成實際執行並印 `run/1`，所以 `test_pipeline_dryrun_json.py` 的兩項測試已改成新行為；用法錯誤的 JSON 沿用 `plan/1`；`errors` 照錄流水線原本的原因，稽核不完整時原句含「可加 --resume 重跑」提示，要不要在 JSON 裡拿掉；JSON 取代文字輸出，進度改到 stderr。這些待組員確認。不附可否重試欄位。合成數字不可當研究結果。

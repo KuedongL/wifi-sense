@@ -2,7 +2,7 @@
 """執行：python -m pytest src/agent -q（在專案根目錄）。
 
 --json 一致性與索引檢查（草稿，待組員確認）：
-- 9 個支援 opt-in --json 的 CLI（formal_pipeline 只能與 --dry-run 併用；run_experiment 的 --json 在每個子指令上），--help（以腳本執行）都列出 --json 選項，說明標明 opt-in 與草稿；
+- 9 個支援 opt-in --json 的 CLI（formal_pipeline 的 dry-run 與實際執行各有一種 schema；run_experiment 的 --json 在每個子指令上），--help（以腳本執行）都列出 --json 選項，說明標明 opt-in 與草稿；
 - 其餘 CLI 的 --help 不出現 --json（避免索引與實作不一致）；
 - src/agent/README.md「CLI 索引」表中這 9 個模組的列都有提到 --json；
 - README「--json 一覽」表的 schema 名稱與各模組程式常數相同。
@@ -96,6 +96,13 @@ def test_readme_json_overview_matches_code():
     assert rows.keys() == JSON_CLIS.keys()
     for module, const in JSON_CLIS.items():
         assert rows[module] == getattr(importlib.import_module(module), const), module
+
+
+def test_formal_pipeline_run_schema_listed():
+    """formal_pipeline 有兩種 JSON：dry-run 的 plan/1（表格第二欄）與實際執行的 run/1（寫在備註）。"""
+    import formal_pipeline
+    row = next(l for l in section("## CLI 索引") if l.startswith("| `formal_pipeline.py` | `formal_pipeline.plan/1`"))
+    assert f"`{formal_pipeline.RUN_SCHEMA}`" in row
 
 
 def test_json_clis_are_known_to_help_check():

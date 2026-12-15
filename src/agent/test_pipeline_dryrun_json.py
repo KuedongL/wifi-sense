@@ -2,7 +2,7 @@
 """執行：python -m pytest src/agent -q（在專案根目錄）。
 
 驗收 formal_pipeline 的 opt-in --dry-run --json（草稿，待組員確認）：
-- --json 只能和 --dry-run 併用；單獨 --json 是用法錯誤（4，與既有用法錯誤相同），stdout 另給錯誤 JSON。
+- --json 不加 --dry-run 時改走實際執行（formal_pipeline.run/1，見 test_pipeline_run_json.py）；本檔只確認它不再是用法錯誤、且呼叫的是 dry_run=False。
 - --dry-run --json：stdout 只有一份嚴格 JSON 計畫摘要（plan/1：schema/draft/warning 開頭、config_source、步驟與參數），
   不產生任何檔案；數字取自 pf.plan／design_check。
 - 不加 --json：dry-run 文字輸出與結束代碼不變。
@@ -121,27 +121,34 @@ def test_script_dry_run_json_cwd_untouched(tmp_path, snap):
     assert tree(tmp_path) == []
 
 
-# ── 用法錯誤：--json 沒有 --dry-run ───────────────────────────────────────────
+# ── --json 沒有 --dry-run：改走實際執行（2026-12-15 起；原本是用法錯誤）──────────────
+
+def _fake_pipeline(calls):
+    def fake(cfg, **kw):
+        calls.append(kw)
+        return fp.PipelineResult(fp.EXIT_OK, None, [], {})
+    return fake
+
 
 @pytest.mark.parametrize("extra", [["--json"], ["--js"]])
-def test_json_without_dry_run_is_usage_error(tmp_path, snap, capsys, monkeypatch, extra):
-    monkeypatch.setattr(fp, "pipeline", lambda *a, **k: pytest.fail("不應執行任何步驟"))
-    with pytest.raises(SystemExit) as e:
-        fp.main(args(tmp_path / "out", snap, *extra))
-    captured = capsys.readouterr()
-    doc = strict(captured.out)
-    assert e.value.code == fp.EXIT_USAGE and doc["exit_code"] == fp.EXIT_USAGE and doc["ok"] is False
-    assert "--dry-run" in doc["error"] and "用法錯誤" in captured.err
-    assert not (tmp_path / "out").exists()
+def test_json_without_dry_run_runs_pipeline(tmp_path, snap, capsys, monkeypatch, extra):
+    calls = []
+    monkeypatch.setattr(fp, "pipeline", _fake_pipeline(calls))
+    assert fp.main(args(tmp_path / "out", snap, *extra)) == fp.EXIT_OK
+    doc = strict(capsys.readouterr().out)
+    assert calls and calls[0]["dry_run"] is False
+    assert doc["schema"] == fp.RUN_SCHEMA and doc["dry_run"] is False
 
 
-def test_json_without_dry_run_via_config(tmp_path, snap, capsys):
+def test_json_without_dry_run_via_config(tmp_path, snap, capsys, monkeypatch):
+    calls = []
+    monkeypatch.setattr(fp, "pipeline", _fake_pipeline(calls))
     cfg = tmp_path / "c.json"
     cfg.write_text(json.dumps({"out": str(tmp_path / "out"), "snapshot": str(snap), "seeds": [0], "reps": 1,
                                "fault_rate": 0.2}), encoding="utf-8")
-    with pytest.raises(SystemExit) as e:
-        fp.main(["--config", str(cfg), "--json"])
-    assert e.value.code == fp.EXIT_USAGE and strict(capsys.readouterr().out)["exit_code"] == 4
+    assert fp.main(["--config", str(cfg), "--json"]) == 0
+    doc = strict(capsys.readouterr().out)
+    assert calls[0]["dry_run"] is False and doc["config_source"]["path"] == str(cfg)
 
 
 def test_json_in_config_file_is_unknown_field(tmp_path, snap, capsys):
