@@ -12,7 +12,8 @@
   兩種模式寫出的檔案相同（多數 CLI 不寫檔；experiment_preflight 兩種模式都寫 manifest）。
 共同欄位的現況差異只記錄、不改輸出（見 OPTIONAL_FIELDS 註解，待組員確認是否統一）。
 不涵蓋：smoke_matrix、run_experiment run／summarize 的成功路徑要真的跑回合（啟動 dt-api），
-已由 test_smoke_matrix_json.py、test_run_experiment_json.py、test_cross_cli_json.py 驗收。
+已由 test_run_smoke_json_success.py（共同欄位）、test_smoke_matrix_json.py、test_run_experiment_json.py、
+test_cross_cli_json.py 驗收。
 不呼叫 LLM。合成數字不可當研究結果。
 """
 
